@@ -21,6 +21,7 @@ import {
   Square,
 } from 'lucide-react';
 import { Rider } from '../types';
+import { openExternalLinkSafely } from '../utils/openExternalLink';
 import {
   FESTIVALS,
   getFestivalAlert,
@@ -288,7 +289,7 @@ export const FestivalGreetingsModal: React.FC<FestivalGreetingsModalProps> = ({
     const personalizedMessage = formatFestivalGreeting(activeTemplate, rider.name, hubSignature);
     const url = buildWhatsAppGreetingUrl(rider.phone, personalizedMessage);
     handleMarkSent(rider.id);
-    window.open(url, '_blank', 'noopener,noreferrer');
+    openExternalLinkSafely(url);
   };
 
   const handleSendSimSms = async (rider: Rider) => {
@@ -326,7 +327,7 @@ export const FestivalGreetingsModal: React.FC<FestivalGreetingsModalProps> = ({
         const url = buildSmsGreetingUrl(rider.phone, personalizedMessage);
         handleMarkSent(rider.id);
         try {
-          window.open(url, '_blank', 'noopener,noreferrer');
+          openExternalLinkSafely(url);
         } catch {}
         setSmsFeedbackToast({
           message: `✅ ${rider.name} को त्योहार SMS भेजा गया।`,
@@ -399,7 +400,7 @@ export const FestivalGreetingsModal: React.FC<FestivalGreetingsModalProps> = ({
           const url = buildSmsGreetingUrl(rider.phone, personalizedMessage);
           handleMarkSent(rider.id);
           try {
-            window.open(url, '_blank', 'noopener,noreferrer');
+            openExternalLinkSafely(url);
           } catch {}
           successCount++;
         }

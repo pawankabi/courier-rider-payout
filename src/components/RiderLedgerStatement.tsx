@@ -993,7 +993,7 @@ export const RiderLedgerStatement: React.FC<RiderLedgerStatementProps> = ({
                       -{formatINR(totalMinus)}
                     </td>
                     <td colSpan={isAdmin ? 2 : 1} className="py-3.5 px-3 sm:px-4 text-right font-black font-sans text-xs">
-                      {balanceStatus === 'rider_due' ? `देना शेष: ₹${formatINR(netBalance)}` : balanceStatus === 'payable' ? `पाना शेष: ₹${formatINR(netBalance)}` : 'शेष: ₹0'}
+                      {balanceStatus === 'rider_due' ? `देना शेष: ${formatINR(netBalance)}` : balanceStatus === 'payable' ? `पाना शेष: ${formatINR(netBalance)}` : 'शेष: ₹0'}
                     </td>
                   </tr>
                   <tr className="border-t border-slate-200 bg-white text-xs font-bold print:bg-slate-100 print:border-slate-300">

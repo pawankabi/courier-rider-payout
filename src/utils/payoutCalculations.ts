@@ -277,10 +277,10 @@ export function calculateSettlementNetPayable(
   let statusLabel = '⚪ हिसाब चुकता (₹0)';
   if (finalNetPayable > 0) {
     status = 'payable';
-    statusLabel = `🟢 कुल देय (Net Payable): ₹${formatINR(finalNetPayable)}`;
+    statusLabel = `🟢 कुल देय (Net Payable): ${formatINR(finalNetPayable)}`;
   } else if (finalNetPayable < 0) {
     status = 'recovery_due';
-    statusLabel = `🔴 हब को वसूली योग्य (Recovery Due): ₹${formatINR(Math.abs(finalNetPayable))}`;
+    statusLabel = `🔴 हब को वसूली योग्य (Recovery Due): ${formatINR(Math.abs(finalNetPayable))}`;
   }
 
   return {
@@ -360,8 +360,8 @@ export function calculateOpeningBalance(
       pastUnsettledIncentives: 0,
       pastUnrecoveredAdvances: 0,
       status: 'payable',
-      label: `पिछला बकाया पाना बाकी (Opening Balance: +₹${formatINR(openingBalance)})`,
-      hindiDescription: `पिछला बकाया पाना बाकी (+₹${formatINR(openingBalance)})`,
+      label: `पिछला बकाया पाना बाकी (Opening Balance: +${formatINR(openingBalance)})`,
+      hindiDescription: `पिछला बकाया पाना बाकी (+${formatINR(openingBalance)})`,
     };
   } else if (openingBalance < -0.01) {
     const debt = Math.abs(openingBalance);
@@ -371,8 +371,8 @@ export function calculateOpeningBalance(
       pastUnsettledIncentives: 0,
       pastUnrecoveredAdvances: debt,
       status: 'rider_debt',
-      label: `पहले का बकाया (Previous Debt): -₹${formatINR(debt)}`,
-      hindiDescription: `पहले का बकाया (Previous Debt): -₹${formatINR(debt)} (हब को वसूली योग्य)`,
+      label: `पहले का बकाया (Previous Debt): -${formatINR(debt)}`,
+      hindiDescription: `पहले का बकाया (Previous Debt): -${formatINR(debt)} (हब को वसूली योग्य)`,
     };
   }
 
@@ -464,7 +464,7 @@ export function reindexAndSanitizeRiderBalances(
       if (Array.isArray(s.settledAdvanceIds) && s.settledAdvanceIds.length > 0) {
         s.settledAdvanceIds.forEach((id) => {
           const strId = String(id).trim();
-          if (strId !== `adv_deficit_${s.id}`) {
+          if (strId !== `adv_deficit_${s.id}` && strId !== `adv_rem_${s.id}`) {
             settledAdvIdSet.add(strId);
           }
         });
@@ -591,7 +591,7 @@ export function reindexAndSanitizeRiderBalances(
           ) {
             sanitizedAdvances[existingIdx] = {
               ...sanitizedAdvances[existingIdx],
-              amount: deficitAmt,
+              amount: Math.max(Number(sanitizedAdvances[existingIdx].amount) || 0, deficitAmt),
               isSettled: false,
               isDeducted: false,
               status: 'UNPAID',

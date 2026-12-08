@@ -15,7 +15,8 @@ import {
   Cloud,
   TrendingUp,
   Users,
-  KeyRound
+  KeyRound,
+  LockOpen
 } from 'lucide-react';
 import { APP_VERSION } from '../utils/version';
 
@@ -36,6 +37,7 @@ interface Props {
   onOpenProfitLoss?: () => void;
   onOpenAttendance?: () => void;
   onOpenChangeSecurityPin?: () => void;
+  onOpenPdfUnlock?: () => void;
 }
 
 export const AdminToolsDrawer: React.FC<Props> = ({
@@ -55,6 +57,7 @@ export const AdminToolsDrawer: React.FC<Props> = ({
   onOpenProfitLoss,
   onOpenAttendance,
   onOpenChangeSecurityPin,
+  onOpenPdfUnlock,
 }) => {
   if (!isOpen) return null;
 
@@ -101,6 +104,33 @@ export const AdminToolsDrawer: React.FC<Props> = ({
 
         {/* Drawer Tool Items */}
         <div className="flex-1 overflow-y-auto p-3.5 space-y-2">
+          {/* Master Admin Exclusive Tool: Instant Lossless PDF Password Remover */}
+          {onOpenPdfUnlock && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenPdfUnlock();
+              }}
+              className="w-full text-left p-3 rounded-xl bg-gradient-to-r from-amber-950/60 to-emerald-950/50 hover:from-amber-900/60 hover:to-emerald-900/50 border border-amber-500/40 hover:border-amber-400 transition group flex items-center justify-between gap-3 cursor-pointer shadow-sm"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="p-2 rounded-lg bg-amber-500/20 text-amber-300 group-hover:scale-105 transition shrink-0">
+                  <LockOpen className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="font-bold text-xs text-amber-200 group-hover:text-white transition truncate">
+                    PDF पासवर्ड हटाएँ (PDF Unlock)
+                  </div>
+                  <div className="text-[11px] text-slate-300/80 truncate">
+                    तुरंत डाउनलोड • 100% असली क्वालिटी (केवल एडमिन)
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-amber-400/70 group-hover:text-amber-300 shrink-0" />
+            </button>
+          )}
+
           {/* Tool 1: Download JSON Backup */}
           <button
             type="button"

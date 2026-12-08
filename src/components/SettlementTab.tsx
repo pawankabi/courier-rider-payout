@@ -22,7 +22,12 @@ import {
   TrendingDown,
   Phone,
   IndianRupee,
-  Info
+  Info,
+  RotateCcw,
+  Smartphone,
+  CreditCard,
+  AlertTriangle,
+  Save
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { DeliveryEntry, Rider, RiderAdvanceEntry, SettlementRecord, UserRateConfig } from '../types';
@@ -59,6 +64,7 @@ import {
 } from '../utils/masterAccountingEngine';
 import { isNativeAndroid, sendNativeBackgroundSms } from '../services/nativeSms';
 import { VerifiedBadge } from './VerifiedBadge';
+import { launchUpiPayment } from '../services/upiLauncher';
 
 export interface SettlementTabProps {
   riders: Rider[];
@@ -81,9 +87,14 @@ export interface SettlementTabProps {
       baseAmount: number;
       incentiveAmount: number;
       grossTotal: number;
+      bonusIncentiveAmount?: number;
       advanceReason?: string;
+      paymentMode?: 'CASH' | 'UPI' | 'BANK';
+      paymentUtr?: string;
     }
   ) => void;
+  onUndoSettlement?: (settlement: SettlementRecord) => Promise<void> | void;
+  onUpdateRider?: (rider: Rider) => void;
   onToggleEntryStatus: (entryId: string) => void;
   onNavigateToRiders: () => void;
   onViewLedger?: (riderId: string) => void;
@@ -98,6 +109,8 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
   hubName,
   isVerifiedHub = false,
   onMarkEntriesPaid,
+  onUndoSettlement,
+  onUpdateRider,
   onToggleEntryStatus,
   onNavigateToRiders,
   onViewLedger,
@@ -116,6 +129,15 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
   const [advanceDate, setAdvanceDate] = useState<string>('');
   const [advanceReason, setAdvanceReason] = useState<string>('');
 
+  // Salary Payment Mode, Rider UPI Quick Edit & UTR State
+  const [paymentMode, setPaymentMode] = useState<'CASH' | 'UPI' | 'BANK'>('CASH');
+  const [paymentUtr, setPaymentUtr] = useState<string>('');
+  const [inlineUpiInput, setInlineUpiInput] = useState<string>('');
+  const [isEditingUpi, setIsEditingUpi] = useState<boolean>(false);
+
+  // Confirm modal before toggling an already-Paid entry back to Unpaid
+  const [confirmTogglePaidEntry, setConfirmTogglePaidEntry] = useState<DeliveryEntry | null>(null);
+
   // WhatsApp Slip Modal State
   const [slipData, setSlipData] = useState<WhatsAppSlipData | null>(null);
   const [isExportingPDF, setIsExportingPDF] = useState(false);
@@ -128,6 +150,7 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
 
   // Instant Salary SMS Feedback State
   const [salarySmsFeedback, setSalarySmsFeedback] = useState<{
+    riderId: string;
     riderName: string;
     phone: string;
     smsMessage: string;
@@ -138,10 +161,21 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
     netSalary: number;
   } | null>(null);
 
+  // Clear stale SMS banner whenever rider or date range changes
+  useEffect(() => {
+    setSalarySmsFeedback(null);
+    setPaymentUtr('');
+    setIsEditingUpi(false);
+  }, [selectedRiderId, startDate, endDate]);
+
   // Selected Rider Object
   const selectedRider = useMemo(() => {
     return riders.find((r) => r.id === selectedRiderId) || riders[0];
   }, [riders, selectedRiderId]);
+
+  useEffect(() => {
+    setInlineUpiInput(selectedRider?.upiId || '');
+  }, [selectedRider?.id, selectedRider?.upiId]);
 
   // 15-Day Payout Presets
   const setFirstHalfOfMonth = () => {
@@ -180,14 +214,15 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
     }).sort((a, b) => a.date.localeCompare(b.date));
   }, [entries, selectedRider, startDate, endDate, statusFilter]);
 
-  // Relevant past settlement for this rider and date range (if already settled)
+  // Relevant past active (non-cancelled) settlement for this rider and date range
   const matchingSettlement = useMemo(() => {
     if (!selectedRider) return undefined;
     return settlements.find(
       (s) =>
         s.riderId === selectedRider.id &&
         s.startDate === startDate &&
-        s.endDate === endDate
+        s.endDate === endDate &&
+        String(s.status || 'PAID').trim().toUpperCase() !== 'CANCELLED'
     );
   }, [settlements, selectedRider, startDate, endDate]);
 
@@ -274,16 +309,24 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
     return openingBalResult?.status === 'rider_debt' ? Math.abs(openingBalResult?.openingBalance || 0) : 0;
   }, [openingBalResult]);
 
-  // Operational Earnings for the period
-  const totalParcels = filteredEntries.reduce((sum, e) => sum + e.parcels, 0);
-  const totalBaseAmount = filteredEntries.reduce((sum, e) => sum + e.baseAmount, 0);
-  const totalIncentiveAmount = filteredEntries.reduce((sum, e) => sum + e.incentiveAmount, 0);
-  const deliveryGross = filteredEntries.reduce((sum, e) => sum + e.totalEarnings, 0);
-
-  // Unpaid entries specifically for the Mark As Paid action
+  // Unpaid & Paid split for the selected period
   const unpaidEntries = useMemo(() => {
     return filteredEntries.filter((e) => e.status === 'Unpaid');
   }, [filteredEntries]);
+
+  const paidEntriesInPeriod = useMemo(() => {
+    return filteredEntries.filter((e) => e.status === 'Paid');
+  }, [filteredEntries]);
+
+  // CRITICAL: When BOTH Paid and Unpaid entries exist in the selected range, calculate active
+  // settlement figures strictly from unpaidEntries so already-Paid days are NEVER double-counted!
+  const hasMixedEntries = unpaidEntries.length > 0 && paidEntriesInPeriod.length > 0;
+  const activeCalcEntries = unpaidEntries.length > 0 ? unpaidEntries : filteredEntries;
+
+  const totalParcels = activeCalcEntries.reduce((sum, e) => sum + e.parcels, 0);
+  const totalBaseAmount = activeCalcEntries.reduce((sum, e) => sum + e.baseAmount, 0);
+  const totalIncentiveAmount = activeCalcEntries.reduce((sum, e) => sum + e.incentiveAmount, 0);
+  const deliveryGross = activeCalcEntries.reduce((sum, e) => sum + e.totalEarnings, 0);
 
   const isFullySettledPeriod = Boolean(
     unpaidEntries.length === 0 &&
@@ -403,17 +446,24 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
     }, 3000);
 
     const ids = unpaidEntries.map((e) => e.id);
+    const unpaidDates = unpaidEntries.map((e) => e.date).sort();
+    const effectiveStartDate = hasMixedEntries ? (unpaidDates[0] || startDate) : startDate;
+    const effectiveEndDate = hasMixedEntries ? (unpaidDates[unpaidDates.length - 1] || endDate) : endDate;
+
     onMarkEntriesPaid(ids, numericAdvance, advanceDate || undefined, {
       riderId: selectedRider.id,
       riderName: selectedRider.name,
       riderPhone: selectedRider.phone,
-      startDate,
-      endDate,
+      startDate: effectiveStartDate,
+      endDate: effectiveEndDate,
       totalParcels,
       baseAmount: totalBaseAmount,
       incentiveAmount: totalIncentiveAmount,
       grossTotal,
+      bonusIncentiveAmount: riderBonusIncentives > 0 ? riderBonusIncentives : undefined,
       advanceReason: advanceReason.trim() || undefined,
+      paymentMode: netSettlement > 0 ? paymentMode : 'CASH',
+      paymentUtr: netSettlement > 0 && paymentUtr.trim() ? paymentUtr.trim() : undefined,
       openingBalance: openingBalResult?.openingBalance || 0,
       openingBalanceType: openingBalResult?.status || 'zero',
       settledIncentiveIds: activeIncentivesList.map((i) => i.id),
@@ -436,19 +486,23 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
 
     const cleanPhone = (selectedRider.phone || '').trim().replace(/\D/g, '').slice(-10);
     const effectiveHubName = (hubName || '').trim() || 'कूरियर हब';
+    const utrNote = paymentUtr.trim() ? ` (UTR: ${paymentUtr.trim()})` : '';
 
     const settlementSms =
-      netSettlement >= 0
-        ? `नमस्ते ${selectedRider.name}, आपका दिनांक ${formatDateDisplay(startDate)} से ${formatDateDisplay(endDate)} तक कुल पारिश्रमिक ₹${grossTotal} बना है। आपका कुल एडवांस ₹${numericAdvance} समायोजित कर कुल नेट भुगतान ₹${netSettlement} कर दिया गया है। धन्यवाद - ${effectiveHubName}`
-        : `नमस्ते ${selectedRider.name}, आपका दिनांक ${formatDateDisplay(startDate)} से ${formatDateDisplay(endDate)} तक का कुल पारिश्रमिक ₹${grossTotal} बना, जबकि आपका कुल एडवांस ₹${numericAdvance} था। हिसाब के उपरांत आपसे ₹${Math.abs(netSettlement)} लेना शेष है। कृपया यह राशि आज ही कार्यालय में जमा कर दें ताकि अन्य डिलीवरी साथियों को भुगतान किया जा सके। आपके सहयोग के लिए धन्यवाद - ${effectiveHubName}`;
+      netSettlement > 0
+        ? `नमस्ते ${selectedRider.name}, आपका दिनांक ${formatDateDisplay(effectiveStartDate)} से ${formatDateDisplay(effectiveEndDate)} तक कुल पारिश्रमिक ${formatINR(grossTotal)} बना है। आपका कुल एडवांस ${formatINR(numericAdvance)} समायोजित कर कुल नेट भुगतान ${formatINR(netSettlement)}${utrNote} कर दिया गया है। धन्यवाद - ${effectiveHubName}`
+        : netSettlement === 0
+        ? `नमस्ते ${selectedRider.name}, आपका दिनांक ${formatDateDisplay(effectiveStartDate)} से ${formatDateDisplay(effectiveEndDate)} तक कुल पारिश्रमिक ${formatINR(grossTotal)} और एडवांस ${formatINR(numericAdvance)} समायोजित कर हिसाब चुकता (₹0) हो गया है। धन्यवाद - ${effectiveHubName}`
+        : `नमस्ते ${selectedRider.name}, आपका दिनांक ${formatDateDisplay(effectiveStartDate)} से ${formatDateDisplay(effectiveEndDate)} तक का कुल पारिश्रमिक ${formatINR(grossTotal)} बना, जबकि आपका कुल एडवांस ${formatINR(numericAdvance)} था। हिसाब के उपरांत आपसे ${formatINR(Math.abs(netSettlement))} लेना शेष है। कृपया यह राशि आज ही कार्यालय में जमा कर दें ताकि अन्य डिलीवरी साथियों को भुगतान किया जा सके। आपके सहयोग के लिए धन्यवाद - ${effectiveHubName}`;
 
     const waUrl = getWhatsAppUrl(selectedRider.phone, settlementSms);
     const smsUrl = getNativeSmsUrl(selectedRider.phone, settlementSms);
-    const settleActionId = `settle_${selectedRider.id}_${startDate}_${endDate}_${ids.length}_${Date.now()}`;
+    const settleActionId = `settle_${selectedRider.id}_${effectiveStartDate}_${effectiveEndDate}_${ids.length}_${Date.now()}`;
 
     if (isNativeAndroid()) {
       sendNativeBackgroundSms(cleanPhone, settlementSms, settleActionId).then((smsRes) => {
         setSalarySmsFeedback({
+          riderId: selectedRider.id,
           riderName: selectedRider.name,
           phone: selectedRider.phone,
           smsMessage: settlementSms,
@@ -472,6 +526,7 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
         actionId: settleActionId,
       }).then((res) => {
         setSalarySmsFeedback({
+          riderId: selectedRider.id,
           riderName: selectedRider.name,
           phone: selectedRider.phone,
           smsMessage: settlementSms,
@@ -483,6 +538,43 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
         });
       });
     }
+  };
+
+  // 1-Click UPI Salary Payment Launcher
+  const handleLaunchRiderUpi = async (targetApp: 'gpay' | 'phonepe' | 'paytm' | 'all') => {
+    const upi = (selectedRider?.upiId || inlineUpiInput || '').trim();
+    if (!upi || !upi.includes('@')) {
+      showToast('कृपया पहले राइडर का सही UPI ID दर्ज करके सेव करें (जैसे: name@ybl)।');
+      setIsEditingUpi(true);
+      return;
+    }
+    if (netSettlement <= 0) {
+      showToast('भुगतान राशि ₹0 से अधिक होनी चाहिए।');
+      return;
+    }
+    setPaymentMode('UPI');
+    const res = await launchUpiPayment({
+      upiId: upi,
+      amount: netSettlement,
+      payeeName: selectedRider?.name,
+      targetApp,
+    });
+    showToast(res.message);
+  };
+
+  const handleSaveInlineUpi = () => {
+    if (!selectedRider || !onUpdateRider) return;
+    const cleanUpi = inlineUpiInput.trim();
+    if (cleanUpi && !cleanUpi.includes('@')) {
+      showToast('सही UPI ID डालें जिसमें @ हो (जैसे: 9876543210@ybl)');
+      return;
+    }
+    onUpdateRider({
+      ...selectedRider,
+      upiId: cleanUpi || undefined,
+    });
+    setIsEditingUpi(false);
+    showToast(cleanUpi ? `✅ ${selectedRider.name} का UPI ID सेव हो गया!` : 'UPI ID हटा दिया गया।');
   };
 
   // Open WhatsApp Slip with full advance deduction breakdown
@@ -505,24 +597,29 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
       advanceDate: advanceDate || undefined,
       advanceReason: advanceReason.trim() || undefined,
       netAmount: netPayableAmount,
+      paymentMode: matchingSettlement?.paymentMode || (paymentMode !== 'CASH' ? paymentMode : undefined),
+      paymentUtr: matchingSettlement?.paymentUtr || paymentUtr.trim() || undefined,
       status: unpaidGross === 0 && grossTotal > 0 ? 'PAID' : 'UNPAID',
-      settledDate: unpaidGross === 0 ? new Date().toISOString() : undefined,
-      daysWorkedCount: filteredEntries.length,
+      settledDate: unpaidGross === 0 ? (matchingSettlement?.paidAt || undefined) : undefined,
+      daysWorkedCount: activeCalcEntries.length,
     });
   };
 
-  // Download PDF Payout Slip with Advance Deduction
+  // Download PDF Payout Slip with Advance Deduction & Bonus Incentive
   const handleDownloadPDFReceipt = async () => {
-    if (filteredEntries.length === 0) return;
+    if (activeCalcEntries.length === 0) return;
     setIsExportingPDF(true);
     try {
       await generatePayoutPDF({
         riderFilterName: selectedRider.name,
         startDate,
         endDate,
-        entries: filteredEntries,
+        entries: activeCalcEntries,
         advanceAmount: numericAdvance,
         advanceDate: advanceDate || undefined,
+        bonusIncentive: riderBonusIncentives,
+        paymentMode: matchingSettlement?.paymentMode || (paymentMode !== 'CASH' ? paymentMode : undefined),
+        paymentUtr: matchingSettlement?.paymentUtr || paymentUtr.trim() || undefined,
         isSettlementReceipt: true,
         riders,
         userRateConfig,
@@ -655,7 +752,22 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
                 className="w-full px-3.5 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-100 focus:outline-none focus:border-blue-500 appearance-none"
               >
                 {riders.map((r) => {
-                  const rFin = calculateRiderFinancialState(r.advances, r.incentives, settlements, r.id);
+                  const rIdNorm = String(r.id || '').trim().toLowerCase();
+                  const rPhoneNorm = String(r.phone || '').replace(/\D/g, '').slice(-10);
+                  const mergedAdvs = Array.isArray(advances) && advances.length > 0
+                    ? advances.filter((a: any) => {
+                        if (!a) return false;
+                        const aId = String(a.riderId || a.rider_id || '').trim().toLowerCase();
+                        const aPhone = String(a.riderPhone || a.phone || '').replace(/\D/g, '').slice(-10);
+                        return (rIdNorm && aId === rIdNorm) || (rPhoneNorm.length === 10 && aPhone === rPhoneNorm);
+                      })
+                    : (r.advances || []);
+                  const rFin = calculateRiderFinancialState(
+                    mergedAdvs.length > 0 ? mergedAdvs : r.advances,
+                    r.incentives,
+                    settlements,
+                    r.id
+                  );
                   const rNetAdv = rFin.netAdvance;
                   return (
                     <option key={r.id} value={r.id}>
@@ -843,9 +955,9 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
               }`}
             >
               {openingBalResult.openingBalance > 0
-                ? `+₹${formatINR(openingBalResult.openingBalance)}`
+                ? `+${formatINR(openingBalResult.openingBalance)}`
                 : openingBalResult.openingBalance < 0
-                ? `-₹${formatINR(Math.abs(openingBalResult.openingBalance))}`
+                ? `-${formatINR(Math.abs(openingBalResult.openingBalance))}`
                 : '₹0'}
             </span>
           </div>
@@ -873,11 +985,11 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
               </div>
               <p className="text-xs text-slate-400">
                 {rawTotalIncentive > 0 && rawTotalAdvance > 0
-                  ? `एडवांस ₹${formatINR(rawTotalAdvance).replace('₹', '')} में से ₹${formatINR(rawTotalIncentive).replace('₹', '')} वापस मिला = शुद्ध बकाया ₹${formatINR(totalDeductionRequired).replace('₹', '')}`
+                  ? `एडवांस ${formatINR(rawTotalAdvance)} में से ${formatINR(rawTotalIncentive)} बोनस/इंसेंटिव समायोजन = शुद्ध बकाया ${formatINR(totalDeductionRequired)}`
                   : carriedDeficit > 0 && liveActiveAdvanceTotal > 0
-                  ? `सक्रिय बकाया एडवांस ₹${formatINR(liveActiveAdvanceTotal).replace('₹', '')} + पिछला घाटा ₹${formatINR(carriedDeficit).replace('₹', '')} समायोजित किए जाएंगे`
+                  ? `सक्रिय बकाया एडवांस ${formatINR(liveActiveAdvanceTotal)} + पिछला घाटा ${formatINR(carriedDeficit)} समायोजित किए जाएंगे`
                   : carriedDeficit > 0
-                  ? `पिछले सेटलमेंट का बकाया ₹${formatINR(carriedDeficit).replace('₹', '')} समायोजित किया जाएगा`
+                  ? `पिछले सेटलमेंट का बकाया ${formatINR(carriedDeficit)} समायोजित किया जाएगा`
                   : 'इस अवधि के एडवांस स्वचालित रूप से समायोजित किए जाएंगे'}
               </p>
             </div>
@@ -1000,24 +1112,12 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
         {/* Real-time Calculation Breakdown Strip */}
         <div className="mt-4 p-3 rounded-xl bg-slate-900/90 border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
           <div className="flex flex-wrap items-center gap-2 sm:gap-4">
-            {openingBalance !== 0 && (
-              <>
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="text-slate-400">प्रारंभिक (Opening):</span>
-                  <span className={`font-bold font-mono ${openingBalance > 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
-                    {openingBalance > 0 ? `+${formatINR(openingBalance)}` : `-${formatINR(Math.abs(openingBalance))}`}
-                  </span>
-                </div>
-                <span className="text-slate-600 hidden sm:inline">+</span>
-              </>
-            )}
-
             <div className="flex items-center gap-1.5 flex-wrap">
               <span className="text-slate-400">अवधि पारिश्रमिक (Period Gross):</span>
               <span className="font-bold text-white">{formatINR(grossTotal)}</span>
               {riderBonusIncentives > 0 && (
-                <span className="text-[10px] bg-emerald-500/20 text-emerald-300 font-bold px-1.5 py-0.2 rounded border border-emerald-500/40">
-                  +₹{riderBonusIncentives} बोनस/इंसेंटिव
+                <span className="text-[10px] bg-emerald-500/20 text-emerald-300 font-bold px-1.5 py-0.5 rounded border border-emerald-500/40">
+                  +{formatINR(riderBonusIncentives)} बोनस/इंसेंटिव
                 </span>
               )}
             </div>
@@ -1101,7 +1201,7 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
                   {salarySmsFeedback.statusText}
                 </h4>
                 <p className="text-xs text-slate-300 mt-0.5">
-                  वेतन भुगतान संदेश स्वचालित रूप से +91 {selectedRider?.phone} पर डिस्पैच किया गया है।
+                  वेतन भुगतान संदेश स्वचालित रूप से +91 {salarySmsFeedback.phone} ({salarySmsFeedback.riderName}) पर डिस्पैच किया गया है।
                 </p>
               </div>
             </div>
@@ -1146,7 +1246,7 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
             {onViewLedger && (
               <button
                 type="button"
-                onClick={() => onViewLedger(selectedRider.id)}
+                onClick={() => onViewLedger(salarySmsFeedback.riderId)}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold transition ml-auto"
               >
                 <span>📄 View Online Excel Sheet</span>
@@ -1183,6 +1283,15 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
           </button>
         </div>
 
+        {hasMixedEntries && (
+          <div className="mt-4 p-3 rounded-xl bg-amber-950/50 border border-amber-500/40 text-xs text-amber-200 flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+            <span>
+              इस तारीख में <strong>{paidEntriesInPeriod.length} दिन पहले से Paid</strong> हैं और <strong>{unpaidEntries.length} दिन Unpaid</strong> हैं। नीचे दिखाया गया हिसाब केवल <strong>{unpaidEntries.length} अनपेड दिनों</strong> का है ताकि कोई भी दिन दोबारा न जुड़े।
+            </span>
+          </div>
+        )}
+
         {/* 4 Financial Figures in Settlement: Parcels, Gross Total, Advance Deducted, Final Net Payable */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 mt-5">
           {/* 1. Total Parcels */}
@@ -1192,7 +1301,7 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
               {totalParcels.toLocaleString('en-IN')} pkts
             </div>
             <div className="text-[11px] text-slate-500 mt-0.5">
-              Across {filteredEntries.length} delivery shifts
+              Across {activeCalcEntries.length} {hasMixedEntries ? 'unpaid shifts' : 'delivery shifts'}
             </div>
           </div>
 
@@ -1206,6 +1315,7 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
             </div>
             <div className="text-[11px] text-slate-400 mt-0.5">
               Base {formatINR(totalBaseAmount)} + Inc {formatINR(totalIncentiveAmount)}
+              {riderBonusIncentives > 0 ? ` + Bonus ${formatINR(riderBonusIncentives)}` : ''}
             </div>
           </div>
 
@@ -1253,6 +1363,145 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
             </div>
           </div>
         </div>
+
+        {/* 1-Click Rider Salary UPI Transfer + Payment Mode & UTR Tracking */}
+        {unpaidEntries.length > 0 && netSettlement > 0 && selectedRider && (
+          <div className="mt-4 p-4 rounded-xl bg-slate-950/75 border border-sky-500/30 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="p-1.5 rounded-lg bg-sky-500/20 text-sky-300 border border-sky-500/30">
+                  <Smartphone className="w-4 h-4" />
+                </div>
+                <div>
+                  <h4 className="text-xs font-bold text-white">
+                    राइडर को 1-क्लिक सैलरी भुगतान (UPI / Cash / Bank) व UTR रिकॉर्ड
+                  </h4>
+                  <p className="text-[11px] text-slate-400">
+                    सीधे GPay/PhonePe/Paytm से {formatINR(netSettlement)} भेजें और UTR नंबर सेव करके सेटल करें
+                  </p>
+                </div>
+              </div>
+
+              {/* Payment Mode Chips */}
+              <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-lg border border-slate-800 self-start">
+                {(['CASH', 'UPI', 'BANK'] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setPaymentMode(mode)}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                      paymentMode === mode
+                        ? 'bg-sky-600 text-white shadow'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {mode === 'CASH' ? '💵 Cash' : mode === 'UPI' ? '📲 UPI' : '🏦 Bank'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Rider UPI ID + 1-Click Launch Buttons */}
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+              <div className="md:col-span-6 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold text-slate-300">
+                    राइडर UPI ID:
+                  </span>
+                  {selectedRider.upiId && !isEditingUpi && onUpdateRider && (
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingUpi(true)}
+                      className="text-[10px] text-sky-400 hover:underline font-semibold"
+                    >
+                      बदलें (Edit)
+                    </button>
+                  )}
+                </div>
+
+                {selectedRider.upiId && !isEditingUpi ? (
+                  <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs">
+                    <span className="font-mono font-bold text-emerald-300 truncate">
+                      {selectedRider.upiId}
+                    </span>
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold shrink-0">
+                      Saved
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={inlineUpiInput}
+                      onChange={(e) => setInlineUpiInput(e.target.value)}
+                      placeholder="जैसे: 9876543210@ybl या name@okaxis"
+                      className="flex-1 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                    />
+                    {onUpdateRider && (
+                      <button
+                        type="button"
+                        onClick={handleSaveInlineUpi}
+                        className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold shrink-0 cursor-pointer"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        <span>सेव</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="md:col-span-6 space-y-1.5">
+                <label className="text-[11px] font-semibold text-slate-300 flex items-center gap-1">
+                  <CreditCard className="w-3.5 h-3.5 text-slate-400" />
+                  <span>UTR / ट्रांज़ैक्शन नंबर (Optional):</span>
+                </label>
+                <input
+                  type="text"
+                  value={paymentUtr}
+                  onChange={(e) => setPaymentUtr(e.target.value)}
+                  placeholder="जैसे: 423198765432 (भुगतान के बाद यहाँ दर्ज करें)"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                />
+              </div>
+            </div>
+
+            {/* 1-Click UPI App Launcher Row */}
+            <div className="flex items-center gap-2 flex-wrap pt-1">
+              <span className="text-[11px] font-semibold text-slate-400">
+                1-क्लिक पेमेंट ({formatINR(netSettlement)}):
+              </span>
+              <button
+                type="button"
+                onClick={() => handleLaunchRiderUpi('gpay')}
+                className="px-3 py-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600/35 border border-blue-500/40 text-blue-200 text-xs font-bold transition active:scale-95 cursor-pointer"
+              >
+                GPay से भेजें
+              </button>
+              <button
+                type="button"
+                onClick={() => handleLaunchRiderUpi('phonepe')}
+                className="px-3 py-1.5 rounded-lg bg-purple-600/20 hover:bg-purple-600/35 border border-purple-500/40 text-purple-200 text-xs font-bold transition active:scale-95 cursor-pointer"
+              >
+                PhonePe से भेजें
+              </button>
+              <button
+                type="button"
+                onClick={() => handleLaunchRiderUpi('paytm')}
+                className="px-3 py-1.5 rounded-lg bg-sky-600/20 hover:bg-sky-600/35 border border-sky-500/40 text-sky-200 text-xs font-bold transition active:scale-95 cursor-pointer"
+              >
+                Paytm से भेजें
+              </button>
+              <button
+                type="button"
+                onClick={() => handleLaunchRiderUpi('all')}
+                className="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-200 text-xs font-bold transition active:scale-95 cursor-pointer"
+              >
+                अन्य UPI ऐप
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Day-Wise Settlement Entries Table */}
@@ -1316,7 +1565,13 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
                       </td>
                       <td className="py-2.5 px-3 text-center whitespace-nowrap">
                         <button
-                          onClick={() => onToggleEntryStatus(entry.id)}
+                          onClick={() => {
+                            if (entry.status === 'Paid') {
+                              setConfirmTogglePaidEntry(entry);
+                            } else {
+                              onToggleEntryStatus(entry.id);
+                            }
+                          }}
                           className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border transition ${
                             entry.status === 'Paid'
                               ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/30'
@@ -1359,60 +1614,132 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
       {/* Rider's Settlement & Advance Payout History */}
       {riderSettlements.length > 0 && (
         <div className="bg-slate-850 border border-slate-750 rounded-2xl p-4 sm:p-6 shadow-xl">
-          <div className="flex items-center gap-2 mb-3">
-            <History className="w-4 h-4 text-blue-400" />
-            <h3 className="text-sm font-bold text-white">
-              Previous Finalized Settlements for {selectedRider?.name}
-            </h3>
+          <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
+            <div className="flex items-center gap-2">
+              <History className="w-4 h-4 text-blue-400" />
+              <h3 className="text-sm font-bold text-white">
+                Previous Finalized Settlements for {selectedRider?.name}
+              </h3>
+            </div>
           </div>
           <div className="space-y-2">
-            {riderSettlements.map((settlement) => (
-              <div
-                key={settlement.id}
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-xl bg-slate-900/80 border border-slate-800 text-xs"
-              >
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-white">
-                      {formatDateDisplay(settlement.startDate)} to {formatDateDisplay(settlement.endDate)}
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold border border-emerald-500/40">
-                      PAID
-                    </span>
-                  </div>
-                  <div className="text-slate-400 text-[11px]">
-                    Settled on:{' '}
-                    {new Date(settlement.paidAt).toLocaleString('en-IN', {
-                      day: 'numeric',
-                      month: 'short',
-                      year: 'numeric',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-4 text-right">
-                  <div>
-                    <div className="text-[10px] text-slate-400">Gross / Advance</div>
-                    <div className="font-semibold text-slate-200">
-                      {formatINR(settlement.grossTotal)}{' '}
-                      <span className="text-amber-400">
-                        {settlement.advanceAmount > 0 ? `(-${formatINR(settlement.advanceAmount)})` : ''}
+            {riderSettlements.map((settlement) => {
+              const isCancelled = String(settlement.status || '').trim().toUpperCase() === 'CANCELLED';
+              const isRecovery = settlement.netTotal < 0;
+              return (
+                <div
+                  key={settlement.id}
+                  className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-xl border text-xs ${
+                    isCancelled
+                      ? 'bg-slate-950/60 border-slate-800/70 opacity-65'
+                      : 'bg-slate-900/80 border-slate-800'
+                  }`}
+                >
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className={`font-bold ${isCancelled ? 'line-through text-slate-400' : 'text-white'}`}>
+                        {formatDateDisplay(settlement.startDate)} to {formatDateDisplay(settlement.endDate)}
                       </span>
+                      {isCancelled ? (
+                        <span className="px-2 py-0.5 rounded bg-slate-700/60 text-slate-300 text-[10px] font-bold border border-slate-600">
+                          CANCELLED (रद्द)
+                        </span>
+                      ) : isRecovery ? (
+                        <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[10px] font-bold border border-rose-500/40">
+                          RECOVERY DUE
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold border border-emerald-500/40">
+                          PAID
+                        </span>
+                      )}
+                      {settlement.paymentMode && !isCancelled && (
+                        <span className="px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 text-[10px] font-bold border border-sky-500/30">
+                          {settlement.paymentMode}
+                          {settlement.paymentUtr ? ` • UTR: ${settlement.paymentUtr}` : ''}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-slate-400 text-[11px]">
+                      Settled on:{' '}
+                      {new Date(settlement.paidAt).toLocaleString('en-IN', {
+                        day: 'numeric',
+                        month: 'short',
+                        year: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                      {isCancelled && settlement.cancelledAt && (
+                        <span className="text-rose-400 ml-2">
+                          • रद्द: {new Date(settlement.cancelledAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                        </span>
+                      )}
                     </div>
                   </div>
-                  <div>
-                    <div className={`text-[10px] font-semibold ${settlement.netTotal >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      {settlement.netTotal >= 0 ? 'Net Paid Total' : 'Rider Debt (लेना बाकी)'}
+
+                  <div className="flex items-center gap-3 text-right flex-wrap justify-end">
+                    <div>
+                      <div className="text-[10px] text-slate-400">Gross / Advance</div>
+                      <div className="font-semibold text-slate-200">
+                        {formatINR(settlement.grossTotal)}{' '}
+                        <span className="text-amber-400">
+                          {settlement.advanceAmount > 0 ? `(-${formatINR(settlement.advanceAmount)})` : ''}
+                        </span>
+                      </div>
                     </div>
-                    <div className={`font-black text-sm ${settlement.netTotal >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
-                      {settlement.netTotal >= 0 ? formatINR(settlement.netTotal) : `-${formatINR(Math.abs(settlement.netTotal))}`}
+                    <div>
+                      <div className={`text-[10px] font-semibold ${settlement.netTotal >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {settlement.netTotal >= 0 ? 'Net Paid Total' : 'Rider Debt (लेना बाकी)'}
+                      </div>
+                      <div className={`font-black text-sm ${settlement.netTotal >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                        {settlement.netTotal >= 0 ? formatINR(settlement.netTotal) : `-${formatINR(Math.abs(settlement.netTotal))}`}
+                      </div>
                     </div>
                   </div>
                 </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Modal before flipping a Paid entry back to Unpaid */}
+      {confirmTogglePaidEntry && (
+        <div className="fixed inset-0 z-[75] flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-sm animate-in fade-in">
+          <div className="w-full max-w-sm bg-slate-900 border border-amber-500/40 rounded-2xl p-5 shadow-2xl space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-amber-500/20 text-amber-400 border border-amber-500/30">
+                <AlertTriangle className="w-5 h-5" />
               </div>
-            ))}
+              <div>
+                <h3 className="font-bold text-sm text-white">क्या Paid एंट्री को अनपेड करना है?</h3>
+                <p className="text-xs text-slate-400">
+                  {formatDateDisplay(confirmTogglePaidEntry.date)} • {formatINR(confirmTogglePaidEntry.totalEarnings)}
+                </p>
+              </div>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              यह दिन पहले से <strong>Paid</strong> है। केवल इस दिन को Unpaid करने से पहले से कट चुका एडवांस समायोजन अपने-आप वापस नहीं होगा। कृपया सुनिश्चित होकर आगे बढ़ें।
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => setConfirmTogglePaidEntry(null)}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold"
+              >
+                रद्द करें
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onToggleEntryStatus(confirmTogglePaidEntry.id);
+                  setConfirmTogglePaidEntry(null);
+                }}
+                className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold"
+              >
+                हाँ, केवल यह दिन Unpaid करें
+              </button>
+            </div>
           </div>
         </div>
       )}

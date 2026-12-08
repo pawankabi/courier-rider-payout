@@ -295,16 +295,16 @@ export function calculateMasterSettlement(
 
   if (remainingAdvance > 0) {
     status = 'recovery_due';
-    statusLabel = `🔴 हब को लेना बाकी (Recovery Due): ₹${formatINR(remainingAdvance)}`;
-    smsText = `नमस्ते ${rider.name}, आपका दिनांक ${formatDateDisplay(startDate)} से ${formatDateDisplay(endDate)} तक कुल पारिश्रमिक ₹${grossTotal} बना, जबकि आपका कुल एडवांस ₹${currentOutstandingAdvance} था। हिसाब के उपरांत आपसे ₹${remainingAdvance} लेना शेष है। कृपया यह राशि कार्यालय में जमा कर दें। धन्यवाद - ${hubName}`;
+    statusLabel = `🔴 हब को लेना बाकी (Recovery Due): ${formatINR(remainingAdvance)}`;
+    smsText = `नमस्ते ${rider.name}, आपका दिनांक ${formatDateDisplay(startDate)} से ${formatDateDisplay(endDate)} तक कुल पारिश्रमिक ${formatINR(grossTotal)} बना, जबकि आपका कुल एडवांस ${formatINR(currentOutstandingAdvance)} था। हिसाब के उपरांत आपसे ${formatINR(remainingAdvance)} लेना शेष है। कृपया यह राशि कार्यालय में जमा कर दें। धन्यवाद - ${hubName}`;
   } else if (netPayableToRider > 0) {
     status = 'payable';
-    statusLabel = `🟢 कुल देय (Net Payable): ₹${formatINR(netPayableToRider)}`;
-    smsText = `नमस्ते ${rider.name}, आपका दिनांक ${formatDateDisplay(startDate)} से ${formatDateDisplay(endDate)} तक कुल पारिश्रमिक ₹${grossTotal} बना है। आपका कुल एडवांस ₹${advanceDeducted} समायोजित कर कुल नेट भुगतान ₹${netPayableToRider} कर दिया गया है। धन्यवाद - ${hubName}`;
+    statusLabel = `🟢 कुल देय (Net Payable): ${formatINR(netPayableToRider)}`;
+    smsText = `नमस्ते ${rider.name}, आपका दिनांक ${formatDateDisplay(startDate)} से ${formatDateDisplay(endDate)} तक कुल पारिश्रमिक ${formatINR(grossTotal)} बना है। आपका कुल एडवांस ${formatINR(advanceDeducted)} समायोजित कर कुल नेट भुगतान ${formatINR(netPayableToRider)} कर दिया गया है। धन्यवाद - ${hubName}`;
   } else {
     status = 'zero';
     statusLabel = '⚪ हिसाब चुकता (₹0)';
-    smsText = `नमस्ते ${rider.name}, आपका दिनांक ${formatDateDisplay(startDate)} से ${formatDateDisplay(endDate)} तक कुल पारिश्रमिक ₹${grossTotal} और एडवांस ₹${advanceDeducted} समायोजित हुआ। हिसाब चुकता (₹0)। धन्यवाद - ${hubName}`;
+    smsText = `नमस्ते ${rider.name}, आपका दिनांक ${formatDateDisplay(startDate)} से ${formatDateDisplay(endDate)} तक कुल पारिश्रमिक ${formatINR(grossTotal)} और एडवांस ${formatINR(advanceDeducted)} समायोजित हुआ। हिसाब चुकता (₹0)। धन्यवाद - ${hubName}`;
   }
 
   return {
@@ -338,44 +338,49 @@ export function executeSettlementAdvances(
   currentAdvances: RiderAdvanceEntry[],
   settlementId: string,
   grossTotal: number,
-  currentOutstandingAdvance: number,
+  advanceToDeduct: number,
   riderId: string,
   endDate: string = getTodayDateString(),
-  startDate: string = ''
+  startDate: string = '',
+  actualOutstandingAdvance?: number,
+  advanceReason?: string
 ): {
   updatedAdvances: RiderAdvanceEntry[];
   newTotalAdvance: number;
 } {
   const cleanAdvances = purgeCorruptAdvances(currentAdvances);
   const nowIso = new Date().toISOString();
+  const safeDeduct = Math.max(0, Number(advanceToDeduct) || 0);
+  const safeGross = Math.max(0, Number(grossTotal) || 0);
 
-  // CASE 1: Gross Earnings >= Advance (All advance is fully cleared!)
-  if (grossTotal >= currentOutstandingAdvance) {
-    const updated = cleanAdvances.map((adv) => {
-      if (adv.isSettled || (adv as any).status === 'PAID') return adv;
-      return {
-        ...adv,
-        isSettled: true,
-        isDeducted: true,
-        status: 'PAID',
-        settledPayoutId: settlementId,
-        settlementId,
-        updatedAt: nowIso,
-      };
-    });
+  // Determine the rider's real active advance balance before this settlement
+  const inferredActiveAdvance = cleanAdvances.reduce((sum, a) => {
+    if (a.isSettled === true || a.isDeducted === true || (a as any).status === 'PAID') return sum;
+    const amt = Number(a.amount) || 0;
+    if (amt <= 0) return sum;
+    return a.isRecovery || a.type === 'recovery' ? sum - amt : sum + amt;
+  }, 0);
+  const realActiveAdvance = Math.max(
+    0,
+    actualOutstandingAdvance !== undefined ? Number(actualOutstandingAdvance) || 0 : inferredActiveAdvance
+  );
 
+  // CASE 0: Admin chose NOT to deduct any advance (advanceToDeduct === 0).
+  // CRITICAL: Preserve ALL active advances intact — NEVER wipe out existing debt!
+  if (safeDeduct <= 0) {
     return {
-      updatedAdvances: updated,
-      newTotalAdvance: 0,
+      updatedAdvances: cleanAdvances,
+      newTotalAdvance: realActiveAdvance,
     };
   }
 
-  // CASE 2: Gross Earnings < Advance (Partial Recovery, Deficit Remaining)
-  // e.g. Advance = ₹2,000, Gross = ₹1,250 -> Remaining Debt = ₹750!
-  const remainingDebt = Math.max(0, currentOutstandingAdvance - grossTotal);
+  // How much advance is actually absorbed by this settlement's salary earnings?
+  const effectiveAdvancePool = Math.max(realActiveAdvance, safeDeduct);
+  const extraSpotAdvance = Math.max(0, safeDeduct - realActiveAdvance);
+  const coveredBySalary = Math.min(safeGross, safeDeduct);
+  const remainingDebt = Math.max(0, Math.round((effectiveAdvancePool - coveredBySalary) * 100) / 100);
 
-  // Mark all past active advances settled up to grossTotal, and replace them with
-  // EXACTLY ONE clean residual debt entry of ₹750.
+  // Mark all prior active advances (and active recoveries) as settled in this payout
   const pastAdvances = cleanAdvances.map((adv) => {
     if (adv.isSettled || (adv as any).status === 'PAID') return adv;
     return {
@@ -389,6 +394,38 @@ export function executeSettlementAdvances(
     };
   });
 
+  const extraEntries: RiderAdvanceEntry[] = [];
+
+  // If admin deducted MORE than existing ledger advances (e.g. on-the-spot cash advance at settlement time),
+  // log one authentic settled advance entry so Passbook stays at 100% mathematical parity (legacyDelta === 0).
+  if (extraSpotAdvance > 0.01) {
+    extraEntries.push({
+      id: `adv_spot_${settlementId}`,
+      riderId,
+      amount: extraSpotAdvance,
+      remainingAmount: 0,
+      date: endDate,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      reason: advanceReason?.trim() || 'सेटलमेंट में नकद एडवांस समायोजन',
+      isSettled: true,
+      isDeducted: true,
+      status: 'PAID',
+      settledPayoutId: settlementId,
+      settlementId,
+      runningBalance: 0,
+    });
+  }
+
+  // CASE 1: Full Advance Cleared (remainingDebt === 0)
+  if (remainingDebt <= 0.01) {
+    return {
+      updatedAdvances: [...extraEntries, ...pastAdvances],
+      newTotalAdvance: 0,
+    };
+  }
+
+  // CASE 2: Partial Deduction or Deficit Remaining -> Store EXACTLY ONE clean residual advance!
   const deficitReason = startDate
     ? `बकाया एडवांस (सेटलमेंट शेष: ${formatDateDisplay(startDate)} से ${formatDateDisplay(endDate)})`
     : `बकाया एडवांस (सेटलमेंट उपरांत शेष)`;
@@ -408,10 +445,8 @@ export function executeSettlementAdvances(
     runningBalance: remainingDebt,
   };
 
-  const updatedAdvances = [singleResidualAdvance, ...pastAdvances];
-
   return {
-    updatedAdvances,
+    updatedAdvances: [singleResidualAdvance, ...extraEntries, ...pastAdvances],
     newTotalAdvance: remainingDebt,
   };
 }

@@ -21,6 +21,7 @@ import {
 import { Rider, RiderIncentiveEntry } from '../types';
 import { formatINR, formatDateDisplay, getTodayDateString } from '../utils/formatters';
 import { getRiderStatementUrl } from '../utils/shareLink';
+import { openExternalLinkSafely } from '../utils/openExternalLink';
 
 interface Props {
   riders: Rider[];
@@ -575,7 +576,7 @@ export const IncentivesTab: React.FC<Props> = ({
                             type="button"
                             onClick={() => {
                               if (onViewLedger) onViewLedger(rider.id);
-                              else window.open(getRiderStatementUrl(rider.id), '_blank');
+                              else openExternalLinkSafely(getRiderStatementUrl(rider.id));
                             }}
                             className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-750 text-slate-300 hover:text-white transition cursor-pointer"
                             title="ऑनलाइन खाता लेजर खोलें"
@@ -747,7 +748,7 @@ export const IncentivesTab: React.FC<Props> = ({
             <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs space-y-1">
               <div className="flex justify-between text-slate-300">
                 <span>राशि (Amount):</span>
-                <span className="font-mono font-bold text-emerald-400">+₹{formatINR(deletingIncentive.entry.amount)}</span>
+                <span className="font-mono font-bold text-emerald-400">+{formatINR(deletingIncentive.entry.amount)}</span>
               </div>
               <div className="flex justify-between text-slate-400 text-[11px]">
                 <span>विवरण (Reason):</span>

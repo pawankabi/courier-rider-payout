@@ -168,10 +168,10 @@ export const CloudBackupsModal: React.FC<CloudBackupsModalProps> = ({
 
                   <div className="mt-1.5 text-xs text-slate-600 flex flex-wrap items-center gap-x-4 gap-y-1">
                     {snap.summary?.totalCodAmount ? (
-                      <span>कुल COD: <strong>₹{formatINR(snap.summary.totalCodAmount)}</strong></span>
+                      <span>कुल COD: <strong>{formatINR(snap.summary.totalCodAmount)}</strong></span>
                     ) : null}
                     {snap.summary?.totalCashDeposited ? (
-                      <span>कैश जमा: <strong>₹{formatINR(snap.summary.totalCashDeposited)}</strong></span>
+                      <span>कैश जमा: <strong>{formatINR(snap.summary.totalCashDeposited)}</strong></span>
                     ) : null}
                     <span className="text-[10px] text-slate-400">
                       बनाया गया: {new Date(snap.createdAt).toLocaleTimeString('hi-IN', { hour: '2-digit', minute: '2-digit' })}

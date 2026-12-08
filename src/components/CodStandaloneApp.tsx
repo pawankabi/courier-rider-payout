@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { openExternalLinkSafely } from '../utils/openExternalLink';
 import { 
   ArrowLeft, 
   Table, 
@@ -3381,7 +3382,7 @@ export const CodStandaloneApp: React.FC<Props> = ({
                               row.balanceSyncedToAdvance ? (
                                 <span 
                                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-xs"
-                                  title={`₹${formatINR(computedBalance)} शॉर्टेज एडवांस टैब में दिनांक ${formatDateDisplay(selectedDate)} पर दर्ज हो चुका है`}
+                                  title={`${formatINR(computedBalance)} शॉर्टेज एडवांस टैब में दिनांक ${formatDateDisplay(selectedDate)} पर दर्ज हो चुका है`}
                                 >
                                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                                   <span>✓ एडवांस में दर्ज ({formatINR(computedBalance)})</span>
@@ -3399,7 +3400,7 @@ export const CodStandaloneApp: React.FC<Props> = ({
                                   type="button"
                                   onClick={() => handleTransferDifferenceToAdvance(row, computedBalance)}
                                   className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-black bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 border border-rose-500/50 hover:border-rose-400 shadow-sm transition active:scale-95 cursor-pointer group"
-                                  title={`क्लिक करें: ₹${formatINR(computedBalance)} कम पैसा (Shortage) तुरंत एडवांस टैब में जोड़ें और SMS भेजें (तारीख: ${formatDateDisplay(selectedDate)})`}
+                                  title={`क्लिक करें: ${formatINR(computedBalance)} कम पैसा (Shortage) तुरंत एडवांस टैब में जोड़ें और SMS भेजें (तारीख: ${formatDateDisplay(selectedDate)})`}
                                 >
                                   <AlertTriangle className="w-3.5 h-3.5 text-rose-400 group-hover:scale-110 transition shrink-0" />
                                   <span>Due: {formatINR(computedBalance)}</span>
@@ -3412,7 +3413,7 @@ export const CodStandaloneApp: React.FC<Props> = ({
                               row.balanceSyncedToIncentive ? (
                                 <span 
                                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-bold bg-blue-500/20 text-blue-300 border border-blue-500/40 shadow-xs"
-                                  title={`₹${formatINR(Math.abs(computedBalance))} सरप्लस इंसेंटिव टैब में दिनांक ${formatDateDisplay(selectedDate)} पर दर्ज हो चुका है`}
+                                  title={`${formatINR(Math.abs(computedBalance))} सरप्लस इंसेंटिव टैब में दिनांक ${formatDateDisplay(selectedDate)} पर दर्ज हो चुका है`}
                                 >
                                   <CheckCircle2 className="w-3.5 h-3.5 text-blue-400 shrink-0" />
                                   <span>✓ इंसेंटिव में दर्ज ({formatINR(Math.abs(computedBalance))})</span>
@@ -3430,7 +3431,7 @@ export const CodStandaloneApp: React.FC<Props> = ({
                                   type="button"
                                   onClick={() => handleTransferDifferenceToIncentive(row, Math.abs(computedBalance))}
                                   className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-blue-500/20 hover:bg-blue-500/35 text-blue-300 border border-blue-500/50 hover:border-blue-400 shadow-sm transition active:scale-95 cursor-pointer group"
-                                  title={`क्लिक करें: ₹${formatINR(Math.abs(computedBalance))} अतिरिक्त पैसा तुरंत इंसेंटिव में जोड़ें और SMS भेजें (तारीख: ${formatDateDisplay(selectedDate)})`}
+                                  title={`क्लिक करें: ${formatINR(Math.abs(computedBalance))} अतिरिक्त पैसा तुरंत इंसेंटिव में जोड़ें और SMS भेजें (तारीख: ${formatDateDisplay(selectedDate)})`}
                                 >
                                   <ArrowRightCircle className="w-3.5 h-3.5 text-blue-400 group-hover:scale-110 transition shrink-0" />
                                   <span>Surplus: {formatINR(Math.abs(computedBalance))}</span>
@@ -3989,7 +3990,7 @@ export const CodStandaloneApp: React.FC<Props> = ({
                   onClick={() => {
                     const riderUrl = getRiderAppUrl();
                     try {
-                      window.open(riderUrl, '_blank');
+                      openExternalLinkSafely(riderUrl);
                     } catch {
                       window.location.hash = '/cod-entry';
                     }

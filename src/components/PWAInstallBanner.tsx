@@ -14,6 +14,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { openExternalLinkSafely } from '../utils/openExternalLink';
 
 interface Props {
   variant?: 'banner' | 'button';
@@ -48,7 +49,7 @@ export const PWAInstallBanner: React.FC<Props> = ({ variant = 'banner' }) => {
   };
 
   const handleOpenInNewTab = () => {
-    window.open(window.location.href, '_blank', 'noopener,noreferrer');
+    openExternalLinkSafely(window.location.href);
   };
 
   const handleCopyLink = () => {

@@ -94,7 +94,7 @@ export const InstantShareSuccessModal: React.FC<InstantShareSuccessModalProps> =
                 {entryType === 'advance' ? 'दर्ज एडवांस राशि:' : 'दर्ज पे-आउट राशि:'}
               </span>
               <span className="text-lg font-black text-emerald-400 font-mono">
-                ₹{formatINR(amount)}
+                {formatINR(amount)}
               </span>
             </div>
           )}

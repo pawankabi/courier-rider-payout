@@ -273,6 +273,7 @@ export const RidersTab: React.FC<Props> = ({
   // New Rider Form State
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
+  const [upiId, setUpiId] = useState('');
   const [vehicleType, setVehicleType] = useState('Hero Splendor');
   const [searchQuery, setSearchQuery] = useState('');
   const [phoneError, setPhoneError] = useState('');
@@ -507,12 +508,14 @@ export const RidersTab: React.FC<Props> = ({
     onAddRider({
       name: name.trim(),
       phone: cleanPhone,
+      upiId: upiId.trim() || undefined,
       vehicleType: vehicleType.trim() || 'Hero Splendor',
       active: initialStatus,
     });
 
     setName('');
     setPhone('');
+    setUpiId('');
     setVehicleType('Hero Splendor');
     setInitialStatus(true);
     setPhoneError('');
@@ -537,6 +540,7 @@ export const RidersTab: React.FC<Props> = ({
       ...editingRider,
       name: editingRider.name.trim(),
       phone: cleanPhone,
+      upiId: editingRider.upiId?.trim() || undefined,
     });
 
     setEditingRider(null);
@@ -720,7 +724,8 @@ export const RidersTab: React.FC<Props> = ({
   const handleOpenMarkPaid = (rider: Rider) => {
     const stats = getRiderStats(rider.id);
     if (stats.unpaidCount === 0) return;
-    setAdvanceDeduction(0);
+    const riderFin = calculateRiderFinancialState(rider.advances, rider.incentives, settlements, rider.id);
+    setAdvanceDeduction(riderFin.netAdvance);
     setPayingRiderData({ rider, stats });
   };
 
@@ -781,9 +786,11 @@ export const RidersTab: React.FC<Props> = ({
     const effectiveHub = (hubSignature || '').trim() || 'कूरियर हब';
 
     const settlementSms =
-      netPayout >= 0
-        ? `नमस्ते ${rider.name}, आपका दिनांक ${formatDateDisplay(startDate)} से ${formatDateDisplay(endDate)} तक कुल पारिश्रमिक ₹${grossPayout} बना है। आपका कुल एडवांस ₹${numAdvance} समायोजित कर कुल नेट भुगतान ₹${netPayout} कर दिया गया है। धन्यवाद - ${effectiveHub}`
-        : `नमस्ते ${rider.name}, आपका दिनांक ${formatDateDisplay(startDate)} से ${formatDateDisplay(endDate)} तक का कुल पारिश्रमिक ₹${grossPayout} बना, जबकि आपका कुल एडवांस ₹${numAdvance} था। हिसाब के उपरांत आपसे ₹${Math.abs(netPayout)} लेना शेष है। कृपया यह राशि आज ही कार्यालय में जमा कर दें ताकि अन्य डिलीवरी साथियों को भुगतान किया जा सके। आपके सहयोग के लिए धन्यवाद - ${effectiveHub}`;
+      netPayout > 0
+        ? `नमस्ते ${rider.name}, आपका दिनांक ${formatDateDisplay(startDate)} से ${formatDateDisplay(endDate)} तक कुल पारिश्रमिक ${formatINR(grossPayout)} बना है। आपका कुल एडवांस ${formatINR(numAdvance)} समायोजित कर कुल नेट भुगतान ${formatINR(netPayout)} कर दिया गया है। धन्यवाद - ${effectiveHub}`
+        : netPayout === 0
+        ? `नमस्ते ${rider.name}, आपका दिनांक ${formatDateDisplay(startDate)} से ${formatDateDisplay(endDate)} तक कुल पारिश्रमिक ${formatINR(grossPayout)} और एडवांस ${formatINR(numAdvance)} समायोजित कर हिसाब चुकता (₹0) हो गया है। धन्यवाद - ${effectiveHub}`
+        : `नमस्ते ${rider.name}, आपका दिनांक ${formatDateDisplay(startDate)} से ${formatDateDisplay(endDate)} तक का कुल पारिश्रमिक ${formatINR(grossPayout)} बना, जबकि आपका कुल एडवांस ${formatINR(numAdvance)} था। हिसाब के उपरांत आपसे ${formatINR(Math.abs(netPayout))} लेना शेष है। कृपया यह राशि आज ही कार्यालय में जमा कर दें ताकि अन्य डिलीवरी साथियों को भुगतान किया जा सके। आपके सहयोग के लिए धन्यवाद - ${effectiveHub}`;
 
     if (isNativeAndroid()) {
       sendNativeBackgroundSms(
@@ -1036,6 +1043,7 @@ export const RidersTab: React.FC<Props> = ({
                 }
                 setName('');
                 setPhone('');
+                setUpiId('');
                 setVehicleType('Hero Splendor');
                 setInitialStatus(true);
                 setPhoneError('');
@@ -1902,17 +1910,55 @@ export const RidersTab: React.FC<Props> = ({
 
                   {modalNetAdvance > 0 && (
                     <div className="space-y-1.5">
-                      <label className="text-xs text-slate-300 font-medium">Deduct Advance from Payout (₹)</label>
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs text-slate-300 font-medium">Deduct Advance from Payout (₹)</label>
+                        <button
+                          type="button"
+                          onClick={() => setAdvanceDeduction(0)}
+                          className="text-[11px] text-amber-400 hover:underline font-semibold"
+                        >
+                          ₹0 (एडवांस न काटें)
+                        </button>
+                      </div>
                       <input
                         type="number"
                         value={advanceDeduction}
                         onChange={(e) => setAdvanceDeduction(e.target.value)}
-                        max={Math.min(modalGross, modalNetAdvance)}
                         min={0}
                         className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-sm text-white focus:outline-none focus:border-blue-500"
                       />
+                      <p className="text-[11px] text-slate-400">
+                        यदि आप आंशिक या ₹0 एडवांस काटते हैं, तो शेष एडवांस राइडर के खाते में सुरक्षित बना रहेगा।
+                      </p>
                     </div>
                   )}
+
+                  {(() => {
+                    const enteredDed = Math.max(0, Number(advanceDeduction) || 0);
+                    const liveNet = modalGross - enteredDed;
+                    const remAdv = Math.max(0, Math.max(modalNetAdvance, enteredDed) - Math.min(modalGross, enteredDed));
+                    return (
+                      <div className={`p-3 rounded-xl border text-xs flex items-center justify-between ${
+                        liveNet >= 0
+                          ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-300'
+                          : 'bg-rose-950/40 border-rose-500/40 text-rose-300'
+                      }`}>
+                        <div>
+                          <div className="font-bold">
+                            {liveNet >= 0 ? 'अंतिम नेट भुगतान (Net Payable)' : 'राइडर से लेना बाकी (Recovery Due)'}
+                          </div>
+                          {remAdv > 0 && (
+                            <div className="text-[10px] text-amber-300 mt-0.5">
+                              सेटलमेंट के बाद शेष एडवांस: {formatINR(remAdv)}
+                            </div>
+                          )}
+                        </div>
+                        <div className="text-base font-black font-mono">
+                          {liveNet >= 0 ? formatINR(liveNet) : `-${formatINR(Math.abs(liveNet))}`}
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </>
               );
             })()}
@@ -1987,6 +2033,17 @@ export const RidersTab: React.FC<Props> = ({
                   className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-sm text-white focus:outline-none focus:border-blue-500"
                 />
                 {phoneError && <p className="text-xs text-rose-400 mt-1">{phoneError}</p>}
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs text-slate-300 font-medium">UPI ID (Optional - 1-Click Salary Pay हेतु)</label>
+                <input
+                  type="text"
+                  placeholder="e.g. 9876543210@ybl, name@okaxis"
+                  value={upiId}
+                  onChange={(e) => setUpiId(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-sm text-white focus:outline-none focus:border-blue-500"
+                />
               </div>
 
               <div className="space-y-1.5">
@@ -2087,6 +2144,17 @@ export const RidersTab: React.FC<Props> = ({
                 {editPhoneError && (
                   <p className="text-xs text-rose-400 mt-1 font-medium">{editPhoneError}</p>
                 )}
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs text-slate-300 font-medium">UPI ID (Optional - 1-Click Salary Pay हेतु)</label>
+                <input
+                  type="text"
+                  placeholder="e.g. 9876543210@ybl, name@okaxis"
+                  value={editingRider.upiId || ''}
+                  onChange={(e) => setEditingRider({ ...editingRider, upiId: e.target.value })}
+                  className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-sm text-white focus:outline-none focus:border-blue-500"
+                />
               </div>
 
               <div className="space-y-1.5">

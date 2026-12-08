@@ -29,6 +29,7 @@ import { generatePayoutPDF } from '../utils/pdfGenerator';
 import { exportSingleRiderToCSV } from '../utils/csvExport';
 import { saveRiderToFirestore, deleteRiderFromFirestore, saveDeliveryToFirestore, syncPublicRiderStatement } from '../services/firestoreSync';
 import { RiderAdvanceModal } from './RiderAdvanceModal';
+import { openExternalLinkSafely } from '../utils/openExternalLink';
 
 interface SingleRiderDetailModalProps {
   rider: Rider;
@@ -410,7 +411,7 @@ export const SingleRiderDetailModal: React.FC<SingleRiderDetailModalProps> = ({
                 type="button"
                 onClick={() => {
                   if (onViewLedger) onViewLedger(rider.id);
-                  else window.open(`/statement/${rider.id}`, '_blank');
+                  else openExternalLinkSafely(`/statement/${rider.id}`);
                 }}
                 className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition active:scale-95 cursor-pointer"
                 title="Open public Excel-style rider ledger sheet"

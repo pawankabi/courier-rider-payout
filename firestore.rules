@@ -35,8 +35,10 @@ service cloud.firestore {
 
     // Razorpay payment verification registry
     match /razorpay_payments/{paymentId} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null;
+      allow read: if isSuperAdmin() || (request.auth != null && (resource == null || resource.data.get('userId', '') == request.auth.uid));
+      allow create: if request.auth != null;
+      allow update: if isSuperAdmin() || (request.auth != null && resource.data.get('userId', '') == request.auth.uid);
+      allow delete: if false;
     }
 
     // System-wide default settings (subscription defaults for new users, app configs)
@@ -55,9 +57,10 @@ service cloud.firestore {
       allow write: if isSuperAdmin();
     }
 
-    // Public real-time OTA App Updates Manifest (for Android APK and Web live update checks)
+    // Public real-time OTA App Updates Manifest (read-only publicly, writes restricted to Master Admin)
     match /app_updates/{docId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if isSuperAdmin();
     }
 
     // Isolated per-user multi-tenant workspaces: /workspaces/{userId}/riders and /workspaces/{userId}/entries
@@ -124,9 +127,10 @@ service cloud.firestore {
       allow delete: if request.auth != null && (isSuperAdmin() || resource == null || isOwnerDoc(resource.data));
     }
 
-    // COD Staff PINs & Access Control for companion mobile web app login (Delivery boys & Hub Staff)
+    // COD Staff PINs & Access Control for companion mobile web app login (Riders read for PIN login; only authenticated Hub Admins write)
     match /cod_staff_pins/{pinId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if request.auth != null;
     }
 
     // COD Audit Logs for inspection and history recovery
@@ -185,6 +189,19 @@ service cloud.firestore {
           && request.resource.data.get('hubId', hubId) == hubId
           && request.resource.data.get('text', '').size() <= 1200;
         allow delete: if true;
+      }
+
+      // Hub Operations: P&L Config, Daily Expenses, and Rider Attendance (Hub Owner / SuperAdmin only)
+      match /settings/{docId} {
+        allow read, write: if request.auth != null && (request.auth.uid == hubId || isSuperAdmin());
+      }
+
+      match /expenses/{expenseId} {
+        allow read, write: if request.auth != null && (request.auth.uid == hubId || isSuperAdmin());
+      }
+
+      match /attendance/{attId} {
+        allow read, write: if request.auth != null && (request.auth.uid == hubId || isSuperAdmin());
       }
 
       match /{allSubpaths=**} {

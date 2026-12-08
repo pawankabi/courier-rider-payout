@@ -193,7 +193,7 @@ export const CashDenominationModal: React.FC<CashDenominationModalProps> = ({
               ? 'bg-emerald-50 text-emerald-800 border-emerald-200' 
               : 'bg-amber-50 text-amber-900 border-amber-200'
           }`}>
-            <span>अपेक्षित कैश (Target Cash): <strong>₹{formatINR(targetCashAmount)}</strong></span>
+            <span>अपेक्षित कैश (Target Cash): <strong>{formatINR(targetCashAmount)}</strong></span>
             <span>
               {isMatchedWithTarget ? (
                 <span className="text-emerald-700 font-bold flex items-center gap-1">
@@ -201,7 +201,7 @@ export const CashDenominationModal: React.FC<CashDenominationModalProps> = ({
                 </span>
               ) : (
                 <span className="text-amber-800 font-mono">
-                  अंतर: ₹{formatINR(Math.abs(targetCashAmount - total))} ({total < targetCashAmount ? 'कम है' : 'ज़्यादा है'})
+                  अंतर: {formatINR(Math.abs(targetCashAmount - total))} ({total < targetCashAmount ? 'कम है' : 'ज़्यादा है'})
                 </span>
               )}
             </span>
@@ -299,7 +299,7 @@ export const CashDenominationModal: React.FC<CashDenominationModalProps> = ({
                   <span className={`font-mono text-sm font-extrabold ${
                     hasCount ? 'text-emerald-700' : 'text-slate-400'
                   }`}>
-                    ₹{formatINR(item.subtotal)}
+                    {formatINR(item.subtotal)}
                   </span>
                 </div>
               </div>
@@ -323,7 +323,7 @@ export const CashDenominationModal: React.FC<CashDenominationModalProps> = ({
                 कुल कैश योग (Grand Total Cash)
               </span>
               <span className="text-xl sm:text-2xl font-black text-emerald-600 font-mono">
-                ₹{formatINR(total)}
+                {formatINR(total)}
               </span>
             </div>
           </div>

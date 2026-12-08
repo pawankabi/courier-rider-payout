@@ -32,6 +32,9 @@ import {
   Smartphone,
   Banknote,
   Trash2,
+  MessageCircle,
+  Send,
+  BellRing,
 } from 'lucide-react';
 import { HisabKitabLabel } from './HisabKitabLabel';
 import { doc, setDoc } from 'firebase/firestore';
@@ -93,6 +96,13 @@ import {
 import { getRiderStatementUrl } from '../utils/shareLink';
 import { RiderAdvanceEntry, RiderIncentiveEntry } from '../types';
 import { purgeLegacyMockStorage, loadRidersFromStorage, saveRidersToStorage } from '../utils/storage';
+import {
+  ADMIN_PARTICIPANT_ID,
+  getOrCreateDirectChat,
+  getRiderChatParticipantId,
+  sendChatMessage,
+} from '../services/kabiChatService';
+import { openExternalLinkSafely } from '../utils/openExternalLink';
 
 interface Props {
   isOpen: boolean;
@@ -139,6 +149,8 @@ export const CodManagementModal: React.FC<Props> = ({
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(null);
+  const [sendingReminderRiderId, setSendingReminderRiderId] = useState<string | null>(null);
+  const [isBulkReminding, setIsBulkReminding] = useState<boolean>(false);
 
   // Active Session / Persona (Default is Hub Incharge / Owner for Super Admin / Hub Manager)
   const [activeUser, setActiveUser] = useState<{
@@ -1463,6 +1475,123 @@ export const CodManagementModal: React.FC<Props> = ({
     return { c1, c2, totalCod, cash, online, totalDeposit, balance };
   }, [filteredRows]);
 
+  // Pending COD Due rows for 1-click reminder
+  const pendingDueRows = useMemo(() => {
+    return gridEntries.filter((row) => (Number(row.balance) || 0) > 0);
+  }, [gridEntries]);
+
+  const buildCodDueReminderText = (row: CodDailyEntry): string => {
+    const dueAmt = Math.max(0, Number(row.balance) || 0);
+    const upiLine = settings.hubUpiId ? `\nUPI ID: ${settings.hubUpiId}` : '';
+    return [
+      `नमस्ते ${row.riderName},`,
+      `दिनांक ${formatDateDisplay(selectedDate)} का आपका COD बकाया (Pending Due) ${formatINR(dueAmt)} है।`,
+      `• कुल COD: ${formatINR(row.totalCod)}`,
+      `• जमा राशि: ${formatINR(row.totalDeposit)}`,
+      `• शेष बकाया: ${formatINR(dueAmt)}${upiLine}`,
+      `कृपया आज ही हब में शेष COD जमा कर दें।`,
+      `— ${hubName}`,
+    ].join('\n');
+  };
+
+  const handleSendKabiCodReminder = async (row: CodDailyEntry) => {
+    if (!userId || userId === 'guest') {
+      showToast('KabiTech SMS भेजने के लिए कृपया लॉगिन करें।', 'error');
+      return;
+    }
+    if ((Number(row.balance) || 0) <= 0) return;
+
+    setSendingReminderRiderId(row.riderId);
+    try {
+      const peerId = getRiderChatParticipantId(row.riderPhone, row.riderId);
+      const adminParticipant = {
+        id: ADMIN_PARTICIPANT_ID,
+        name: hubName || 'हब एडमिन',
+        role: 'admin' as const,
+      };
+      const riderParticipant = {
+        id: peerId,
+        name: row.riderName || 'राइडर',
+        phone: row.riderPhone || '',
+        role: 'rider' as const,
+        riderDocId: row.riderId,
+      };
+      const chat = await getOrCreateDirectChat(userId, adminParticipant, riderParticipant);
+      await sendChatMessage({
+        hubId: userId,
+        chat,
+        sender: adminParticipant,
+        text: buildCodDueReminderText(row),
+        type: 'text',
+      });
+      showToast(`✅ ${row.riderName} को KabiTech SMS बकाया रिमाइंडर (${formatINR(row.balance)}) भेजा गया!`, 'success');
+    } catch (err) {
+      console.error('KabiTech COD reminder error:', err);
+      showToast(`${row.riderName} को KabiTech SMS भेजने में त्रुटि आई।`, 'error');
+    } finally {
+      setSendingReminderRiderId(null);
+    }
+  };
+
+  const handleSendWhatsAppCodReminder = (row: CodDailyEntry) => {
+    const cleanPhone = (row.riderPhone || '').replace(/\D/g, '').slice(-10);
+    if (cleanPhone.length < 10) {
+      showToast(`${row.riderName} का सही मोबाइल नंबर दर्ज नहीं है।`, 'error');
+      return;
+    }
+    const text = buildCodDueReminderText(row);
+    const url = `https://wa.me/91${cleanPhone}?text=${encodeURIComponent(text)}`;
+    openExternalLinkSafely(url);
+  };
+
+  const handleSendBulkKabiCodReminders = async () => {
+    if (!userId || userId === 'guest') {
+      showToast('KabiTech SMS भेजने के लिए कृपया लॉगिन करें।', 'error');
+      return;
+    }
+    if (pendingDueRows.length === 0 || isBulkReminding) return;
+
+    setIsBulkReminding(true);
+    let sentCount = 0;
+    try {
+      const adminParticipant = {
+        id: ADMIN_PARTICIPANT_ID,
+        name: hubName || 'हब एडमिन',
+        role: 'admin' as const,
+      };
+      for (const row of pendingDueRows) {
+        try {
+          const peerId = getRiderChatParticipantId(row.riderPhone, row.riderId);
+          const riderParticipant = {
+            id: peerId,
+            name: row.riderName || 'राइडर',
+            phone: row.riderPhone || '',
+            role: 'rider' as const,
+            riderDocId: row.riderId,
+          };
+          const chat = await getOrCreateDirectChat(userId, adminParticipant, riderParticipant);
+          await sendChatMessage({
+            hubId: userId,
+            chat,
+            sender: adminParticipant,
+            text: buildCodDueReminderText(row),
+            type: 'text',
+          });
+          sentCount += 1;
+        } catch (err) {
+          console.warn(`Bulk COD reminder skipped for ${row.riderName}:`, err);
+        }
+      }
+      if (sentCount > 0) {
+        showToast(`🔔 ${sentCount} बकाया राइडर्स को KabiTech SMS COD रिमाइंडर भेजा गया!`, 'success');
+      } else {
+        showToast('कोई भी रिमाइंडर भेजा नहीं जा सका। नेटवर्क जांचें।', 'error');
+      }
+    } finally {
+      setIsBulkReminding(false);
+    }
+  };
+
   if (!isOpen) return null;
 
   return (
@@ -1732,6 +1861,24 @@ export const CodManagementModal: React.FC<Props> = ({
                     </button>
                   )}
 
+                  {/* Bulk COD Due KabiTech SMS Reminder (Admin / Hub Incharge only) */}
+                  {(activeUser.role === 'hub_incharge' || activeUser.role === 'owner' || isSuperAdmin) && pendingDueRows.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleSendBulkKabiCodReminders}
+                      disabled={isBulkReminding}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 border border-amber-500/45 text-xs font-bold shadow-sm active:scale-95 transition cursor-pointer disabled:opacity-50"
+                      title="सभी बकाया (Pending Due) राइडर्स को एक साथ KabiTech SMS रिमाइंडर भेजें"
+                    >
+                      <BellRing className="w-3.5 h-3.5 text-amber-300" />
+                      <span>
+                        {isBulkReminding
+                          ? 'रिमाइंडर जा रहा है...'
+                          : `सभी बकाया SMS (${pendingDueRows.length})`}
+                      </span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={handleSaveGrid}
@@ -1963,41 +2110,68 @@ export const CodManagementModal: React.FC<Props> = ({
                                   ✓ Tally / ₹0
                                 </span>
                               ) : row.balance > 0 ? (
-                                row.balanceSyncedToAdvance ? (
-                                  <span 
-                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-xs"
-                                    title={`₹${formatINR(row.balance)} शॉर्टेज एडवांस टैब में दिनांक ${formatDateDisplay(selectedDate)} पर दर्ज हो चुका है`}
-                                  >
-                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                                    <span>✓ एडवांस में दर्ज ({formatINR(row.balance)})</span>
-                                  </span>
-                                ) : isTransferInQueueOrFlight(row, 'balance', 'advance') ? (
-                                  <span
-                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/50 shadow-xs"
-                                    title="एंट्री सुरक्षित कतार में है — नेटवर्क ठीक होते ही अपने-आप पक्की दर्ज हो जाएगी"
-                                  >
-                                    <Clock className="w-3.5 h-3.5 text-amber-400 animate-pulse shrink-0" />
-                                    <span>⏳ सिंक कतार में ({formatINR(row.balance)})</span>
-                                  </span>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleTransferDifferenceToAdvance(row, row.balance)}
-                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-black bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 border border-rose-500/50 hover:border-rose-400 shadow-sm transition active:scale-95 cursor-pointer group"
-                                    title={`क्लिक करें: ₹${formatINR(row.balance)} कम पैसा (Shortage) तुरंत एडवांस टैब में जोड़ें और SMS भेजें (तारीख: ${formatDateDisplay(selectedDate)})`}
-                                  >
-                                    <AlertTriangle className="w-3.5 h-3.5 text-rose-400 group-hover:scale-110 transition shrink-0" />
-                                    <span>Due: {formatINR(row.balance)}</span>
-                                    <span className="text-[9px] bg-rose-600 hover:bg-rose-500 text-white px-1.5 py-0.5 rounded font-extrabold shadow-2xs">
-                                      + एडवांस
+                                <div className="flex flex-col items-center gap-1">
+                                  {row.balanceSyncedToAdvance ? (
+                                    <span 
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-xs"
+                                      title={`${formatINR(row.balance)} शॉर्टेज एडवांस टैब में दिनांक ${formatDateDisplay(selectedDate)} पर दर्ज हो चुका है`}
+                                    >
+                                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                      <span>✓ एडवांस में दर्ज ({formatINR(row.balance)})</span>
                                     </span>
-                                  </button>
-                                )
+                                  ) : isTransferInQueueOrFlight(row, 'balance', 'advance') ? (
+                                    <span
+                                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/50 shadow-xs"
+                                      title="एंट्री सुरक्षित कतार में है — नेटवर्क ठीक होते ही अपने-आप पक्की दर्ज हो जाएगी"
+                                    >
+                                      <Clock className="w-3.5 h-3.5 text-amber-400 animate-pulse shrink-0" />
+                                      <span>⏳ सिंक कतार में ({formatINR(row.balance)})</span>
+                                    </span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleTransferDifferenceToAdvance(row, row.balance)}
+                                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-black bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 border border-rose-500/50 hover:border-rose-400 shadow-sm transition active:scale-95 cursor-pointer group"
+                                      title={`क्लिक करें: ${formatINR(row.balance)} कम पैसा (Shortage) तुरंत एडवांस टैब में जोड़ें और SMS भेजें (तारीख: ${formatDateDisplay(selectedDate)})`}
+                                    >
+                                      <AlertTriangle className="w-3.5 h-3.5 text-rose-400 group-hover:scale-110 transition shrink-0" />
+                                      <span>Due: {formatINR(row.balance)}</span>
+                                      <span className="text-[9px] bg-rose-600 hover:bg-rose-500 text-white px-1.5 py-0.5 rounded font-extrabold shadow-2xs">
+                                        + एडवांस
+                                      </span>
+                                    </button>
+                                  )}
+
+                                  {/* Quick COD Due Reminder Buttons (KabiTech SMS + WhatsApp) */}
+                                  {activeUser.role !== 'rider' && (
+                                    <div className="flex items-center justify-center gap-1">
+                                      <button
+                                        type="button"
+                                        disabled={sendingReminderRiderId === row.riderId}
+                                        onClick={() => handleSendKabiCodReminder(row)}
+                                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-teal-500/20 hover:bg-teal-500/35 text-teal-200 border border-teal-500/40 text-[9px] font-bold transition cursor-pointer disabled:opacity-50"
+                                        title="KabiTech SMS द्वारा बकाया रिमाइंडर भेजें"
+                                      >
+                                        <Send className="w-2.5 h-2.5" />
+                                        <span>{sendingReminderRiderId === row.riderId ? '...' : 'Kabi SMS'}</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleSendWhatsAppCodReminder(row)}
+                                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-200 border border-emerald-500/40 text-[9px] font-bold transition cursor-pointer"
+                                        title="WhatsApp द्वारा बकाया रिमाइंडर भेजें"
+                                      >
+                                        <MessageCircle className="w-2.5 h-2.5" />
+                                        <span>WA</span>
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
                               ) : (
                                 row.balanceSyncedToIncentive ? (
                                   <span 
                                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-bold bg-blue-500/20 text-blue-300 border border-blue-500/40 shadow-xs"
-                                    title={`₹${formatINR(Math.abs(row.balance))} सरप्लस इंसेंटिव टैब में दिनांक ${formatDateDisplay(selectedDate)} पर दर्ज हो चुका है`}
+                                    title={`${formatINR(Math.abs(row.balance))} सरप्लस इंसेंटिव टैब में दिनांक ${formatDateDisplay(selectedDate)} पर दर्ज हो चुका है`}
                                   >
                                     <CheckCircle2 className="w-3.5 h-3.5 text-blue-400 shrink-0" />
                                     <span>✓ इंसेंटिव में दर्ज ({formatINR(Math.abs(row.balance))})</span>
@@ -2015,7 +2189,7 @@ export const CodManagementModal: React.FC<Props> = ({
                                     type="button"
                                     onClick={() => handleTransferDifferenceToIncentive(row, Math.abs(row.balance))}
                                     className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-blue-500/20 hover:bg-blue-500/35 text-blue-300 border border-blue-500/50 hover:border-blue-400 shadow-sm transition active:scale-95 cursor-pointer group"
-                                    title={`क्लिक करें: ₹${formatINR(Math.abs(row.balance))} अतिरिक्त पैसा तुरंत इंसेंटिव में जोड़ें और SMS भेजें (तारीख: ${formatDateDisplay(selectedDate)})`}
+                                    title={`क्लिक करें: ${formatINR(Math.abs(row.balance))} अतिरिक्त पैसा तुरंत इंसेंटिव में जोड़ें और SMS भेजें (तारीख: ${formatDateDisplay(selectedDate)})`}
                                   >
                                     <Check className="w-3.5 h-3.5 text-blue-400 group-hover:scale-110 transition shrink-0" />
                                     <span>Surplus: {formatINR(Math.abs(row.balance))}</span>

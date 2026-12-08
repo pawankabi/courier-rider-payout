@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { openExternalLinkSafely } from '../utils/openExternalLink';
 import { 
   X, 
   Shield, 
@@ -2068,7 +2069,11 @@ export const UserManagementModal: React.FC<Props> = ({
                           alt="Slip Preview"
                           referrerPolicy="no-referrer"
                           className="w-20 h-20 object-cover rounded-lg border border-slate-700 cursor-pointer hover:opacity-90 transition"
-                          onClick={() => window.open(subscription.lastSubmittedSlip?.slipUrl, '_blank')}
+                          onClick={() => {
+                            if (subscription.lastSubmittedSlip?.slipUrl) {
+                              openExternalLinkSafely(subscription.lastSubmittedSlip.slipUrl);
+                            }
+                          }}
                         />
                         <div className="flex-1 min-w-0 space-y-1.5">
                           <p className="text-xs text-slate-300 font-medium">Verify receipt and approve access</p>

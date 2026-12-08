@@ -29,6 +29,7 @@ import {
   getCachedReleaseVersion, 
   APP_VERSION 
 } from '../utils/version';
+import { openExternalLinkSafely } from '../utils/openExternalLink';
 
 interface ShareAppModalProps {
   isOpen: boolean;
@@ -170,7 +171,7 @@ export const ShareAppModal: React.FC<ShareAppModalProps> = ({
                 type="button"
                 onClick={() => {
                   try {
-                    window.open(riderUrl, '_blank');
+                    openExternalLinkSafely(riderUrl);
                   } catch {
                     window.location.hash = '/cod-entry';
                   }

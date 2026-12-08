@@ -3990,7 +3990,7 @@ export function CodCompanionApp({ onBackToMainApp, initialPhone }: CodCompanionA
                   <div className="text-[11px] text-emerald-700 font-semibold mt-1.5 flex items-center justify-between bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
                     <span className="flex items-center gap-1">
                       <Banknote className="w-3 h-3 text-emerald-600" />
-                      नोट विवरण दर्ज: <strong>{editCashDenomination.totalNotes || 0} नोट</strong> (₹{formatINR(editCashDenomination.total)})
+                      नोट विवरण दर्ज: <strong>{editCashDenomination.totalNotes || 0} नोट</strong> ({formatINR(editCashDenomination.total)})
                     </span>
                     {isRider && Boolean(editingEntry.isCashLocked) ? (
                       <span className="text-slate-500 font-bold text-[10px] flex items-center gap-0.5">
@@ -4347,7 +4347,7 @@ export function CodCompanionApp({ onBackToMainApp, initialPhone }: CodCompanionA
           }
           setEditCashDenomination(denom);
           setEditCash(denom.total > 0 ? String(denom.total) : '0');
-          showToast(`💵 कुल ₹${formatINR(denom.total)} (${denom.totalNotes || 0} नोट) कैश में दर्ज हुआ!`, 'success');
+          showToast(`💵 कुल ${formatINR(denom.total)} (${denom.totalNotes || 0} नोट) कैश में दर्ज हुआ!`, 'success');
         }}
       />
 

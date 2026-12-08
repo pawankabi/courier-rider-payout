@@ -1,4 +1,12 @@
-import { Rider, DeliveryEntry, SettlementRecord, DailyCodSheetData, CodAuditLog } from '../types';
+import {
+  Rider,
+  DeliveryEntry,
+  SettlementRecord,
+  DailyCodSheetData,
+  CodAuditLog,
+  RiderAttendanceRecord,
+  HubDailyExpenseRecord,
+} from '../types';
 import { getTodayDateString } from './formatters';
 import { exportFileNativelyOrWeb } from './fileExporter';
 
@@ -10,6 +18,8 @@ interface BackupData {
   settings?: any;
   codSheets?: DailyCodSheetData[];
   codAuditLogs?: CodAuditLog[];
+  attendanceRecords?: RiderAttendanceRecord[];
+  hubExpenses?: HubDailyExpenseRecord[];
 }
 
 /**
@@ -23,6 +33,8 @@ export async function downloadJsonBackup({
   settings,
   codSheets,
   codAuditLogs,
+  attendanceRecords,
+  hubExpenses,
 }: BackupData): Promise<void> {
   const totalParcels = entries.reduce((sum, e) => sum + (e.parcels || 0), 0);
   const totalEarnings = entries.reduce((sum, e) => sum + (e.totalEarnings || 0), 0);
@@ -31,6 +43,8 @@ export async function downloadJsonBackup({
 
   const validCodSheets = Array.isArray(codSheets) ? codSheets : [];
   const validAuditLogs = Array.isArray(codAuditLogs) ? codAuditLogs : [];
+  const validAttendance = Array.isArray(attendanceRecords) ? attendanceRecords : [];
+  const validExpenses = Array.isArray(hubExpenses) ? hubExpenses : [];
 
   let totalCodCollections = 0;
   let totalCashDeposits = 0;
@@ -50,7 +64,7 @@ export async function downloadJsonBackup({
 
   const backupPayload = {
     appName: 'Courier Rider Payout & Delivery Manager',
-    version: '2.0',
+    version: '2.1',
     exportedAt: new Date().toISOString(),
     userEmail: userEmail || 'Local Guest User',
     summary: {
@@ -67,12 +81,16 @@ export async function downloadJsonBackup({
       totalCodOnlineDeposited: totalOnlineDeposits,
       totalCodShortage: totalShortageAmount,
       totalCodAuditLogs: validAuditLogs.length,
+      totalAttendanceRecords: validAttendance.length,
+      totalHubExpenses: validExpenses.length,
     },
     riders,
     deliveries: entries,
     settlements,
     codSheets: validCodSheets,
     codAuditLogs: validAuditLogs,
+    attendanceRecords: validAttendance,
+    hubExpenses: validExpenses,
     settings: settings || { defaultBaseRate: 13, defaultIncentiveRate: 2, incentivesEnabled: true },
   };
 
@@ -91,7 +109,7 @@ export async function downloadJsonBackup({
 
 /**
  * Generates and downloads a complete Master Excel/CSV backup file containing all
- * Riders, Deliveries, Settlements, COD Sheets, and Full Audit Logs.
+ * Riders, Deliveries, Settlements, COD Sheets, Attendance, Hub Expenses, and Full Audit Logs.
  */
 export async function downloadExcelMasterBackup({
   userEmail,
@@ -100,6 +118,8 @@ export async function downloadExcelMasterBackup({
   settlements,
   codSheets = [],
   codAuditLogs = [],
+  attendanceRecords = [],
+  hubExpenses = [],
 }: BackupData): Promise<void> {
   const lines: string[] = [];
 
@@ -114,6 +134,8 @@ export async function downloadExcelMasterBackup({
   lines.push(`Total Deliveries,${entries.length}`);
   lines.push(`Total Settlements,${settlements.length}`);
   lines.push(`Total COD Sheets,${codSheets.length}`);
+  lines.push(`Total Attendance Records,${attendanceRecords.length}`);
+  lines.push(`Total Hub Expenses,${hubExpenses.length}`);
   lines.push(`Total COD Audit Logs,${codAuditLogs.length}`);
   lines.push('');
 
@@ -135,9 +157,9 @@ export async function downloadExcelMasterBackup({
 
   // 4. SETTLEMENTS SECTION
   lines.push('=== SETTLEMENT RECORDS ===');
-  lines.push('Settlement ID,Start Date,End Date,Paid At,Rider ID,Gross Total,Advance Deducted,Net Paid,Status');
+  lines.push('Settlement ID,Start Date,End Date,Paid At,Rider ID,Gross Total,Advance Deducted,Net Paid,Payment Mode,UTR,Status');
   settlements.forEach((s) => {
-    lines.push(`"${s.id}","${s.startDate}","${s.endDate}","${s.paidAt || ''}","${s.riderId}",${s.grossTotal || 0},${s.advanceAmount || 0},${s.netTotal || 0},"${s.status}"`);
+    lines.push(`"${s.id}","${s.startDate}","${s.endDate}","${s.paidAt || ''}","${s.riderId}",${s.grossTotal || 0},${s.advanceAmount || 0},${s.netTotal || 0},"${s.paymentMode || ''}","${s.paymentUtr || ''}","${s.status}"`);
   });
   lines.push('');
 
@@ -151,7 +173,25 @@ export async function downloadExcelMasterBackup({
   });
   lines.push('');
 
-  // 6. COD AUDIT LOGS SECTION (RE-ENABLED COMPLETE AUDIT TRAIL)
+  // 6. RIDER ATTENDANCE SECTION
+  lines.push('=== RIDER ATTENDANCE RECORDS ===');
+  lines.push('Date,Rider ID,Rider Name,Status,Bag Number,Marked At');
+  attendanceRecords.forEach((att) => {
+    const bag = String(att.bagNumber || '').replace(/"/g, '""');
+    lines.push(`"${att.date}","${att.riderId}","${att.riderName || ''}","${att.status}","${bag}","${att.markedAt || ''}"`);
+  });
+  lines.push('');
+
+  // 7. HUB EXPENSES SECTION
+  lines.push('=== HUB DAILY EXPENSES ===');
+  lines.push('Expense ID,Date,Category,Description,Amount,Created At');
+  hubExpenses.forEach((exp) => {
+    const desc = String(exp.description || '').replace(/"/g, '""');
+    lines.push(`"${exp.id}","${exp.date}","${exp.category}","${desc}",${exp.amount || 0},"${exp.createdAt || ''}"`);
+  });
+  lines.push('');
+
+  // 8. COD AUDIT LOGS SECTION (RE-ENABLED COMPLETE AUDIT TRAIL)
   lines.push('=== COD AUDIT TRAIL & EDIT HISTORY ===');
   lines.push('Audit ID,Timestamp,Edited By,Role,Rider ID,Rider Name,Date,Field,Previous Value,Updated Value,Notes');
   codAuditLogs.forEach((log) => {

@@ -28,9 +28,11 @@ import {
   Scale,
   Gift,
   IndianRupee,
-  Wrench
+  Wrench,
+  LockOpen
 } from 'lucide-react';
 import { AdminToolsDrawer } from './components/AdminToolsDrawer';
+import { PdfUnlockModal } from './components/PdfUnlockModal';
 import { copyAppShareLink, SHARE_SUCCESS_MESSAGE, getRiderStatementUrl } from './utils/shareLink';
 import { User, onAuthStateChanged } from 'firebase/auth';
 import { doc, setDoc } from 'firebase/firestore';
@@ -188,6 +190,7 @@ import { TrashRecoveryModal } from './components/TrashRecoveryModal';
 import { CloudBackupsModal } from './components/CloudBackupsModal';
 import { HubProfitLossModal } from './components/HubProfitLossModal';
 import { RiderAttendanceModal } from './components/RiderAttendanceModal';
+import { loadAllHubAttendance, loadAllHubExpenses } from './services/hubOperationsService';
 import { SecurityPinModal } from './components/SecurityPinModal';
 import { ChangeSecurityPinModal } from './components/ChangeSecurityPinModal';
 import { createAutoCloudBackup } from './services/autoBackupService';
@@ -551,6 +554,7 @@ function MainCourierApp() {
   const [isCloudBackupsOpen, setIsCloudBackupsOpen] = useState(false);
   const [isProfitLossOpen, setIsProfitLossOpen] = useState(false);
   const [isAttendanceOpen, setIsAttendanceOpen] = useState(false);
+  const [isPdfUnlockOpen, setIsPdfUnlockOpen] = useState(false);
   const [isSecurityPinOpen, setIsSecurityPinOpen] = useState(false);
   const [securityPinAction, setSecurityPinAction] = useState<(() => void) | null>(null);
   const [securityPinDescription, setSecurityPinDescription] = useState<string>('');
@@ -994,14 +998,23 @@ function MainCourierApp() {
   // Force-refresh counter for instantly re-mounting/populating components on backup restore
   const [restoreRefreshKey, setRestoreRefreshKey] = useState(0);
 
-  // Download Master Hub Backup handler (Payout ledger + daily COD sheets with denominations + audit logs)
+  // Download Master Hub Backup handler (Payout ledger + daily COD sheets + attendance + hub expenses + audit logs)
   const handleDownloadBackup = async () => {
     const targetUserId = inspectedUser ? inspectedUser.uid : (currentUser?.uid || 'guest');
     let codExportData = { sheets: [] as any[], auditLogs: [] as any[] };
+    let attendanceRecords: any[] = [];
+    let hubExpenses: any[] = [];
     try {
-      codExportData = await exportAllCodDataForBackup(targetUserId);
+      const [codRes, attRes, expRes] = await Promise.all([
+        exportAllCodDataForBackup(targetUserId).catch(() => ({ sheets: [], auditLogs: [] })),
+        loadAllHubAttendance(targetUserId).catch(() => []),
+        loadAllHubExpenses(targetUserId).catch(() => []),
+      ]);
+      codExportData = codRes;
+      attendanceRecords = attRes;
+      hubExpenses = expRes;
     } catch (err) {
-      console.warn('COD backup export note:', err);
+      console.warn('Master backup auxiliary export note:', err);
     }
 
     try {
@@ -1013,14 +1026,20 @@ function MainCourierApp() {
         settings: userRateConfig,
         codSheets: codExportData.sheets,
         codAuditLogs: codExportData.auditLogs,
+        attendanceRecords,
+        hubExpenses,
       });
 
       const codNotice =
         codExportData.sheets.length > 0
-          ? `, ${codExportData.sheets.length} दैनिक COD शीट्स (नोटों की गिनती व शॉर्टेज सहित)`
+          ? `, ${codExportData.sheets.length} दैनिक COD शीट्स`
+          : '';
+      const opsNotice =
+        attendanceRecords.length > 0 || hubExpenses.length > 0
+          ? `, ${attendanceRecords.length} हाजिरी व ${hubExpenses.length} हब खर्च`
           : '';
       setToastMessage({
-        text: `मास्टर बैकअप डाउनलोड हुआ: ${entries.length} डिलीवरी, ${riders.length} राइडर्स, ${settlements.length} सेटलमेंट्स${codNotice} आपके डिवाइस में सुरक्षित सेव हो गए।`,
+        text: `मास्टर बैकअप डाउनलोड हुआ: ${entries.length} डिलीवरी, ${riders.length} राइडर्स, ${settlements.length} सेटलमेंट्स${codNotice}${opsNotice} आपके डिवाइस में सुरक्षित सेव हो गए।`,
         type: 'success',
       });
     } catch (err: any) {
@@ -1035,10 +1054,19 @@ function MainCourierApp() {
   const handleDownloadExcelMasterBackup = async () => {
     const targetUserId = inspectedUser ? inspectedUser.uid : (currentUser?.uid || 'guest');
     let codExportData = { sheets: [] as any[], auditLogs: [] as any[] };
+    let attendanceRecords: any[] = [];
+    let hubExpenses: any[] = [];
     try {
-      codExportData = await exportAllCodDataForBackup(targetUserId);
+      const [codRes, attRes, expRes] = await Promise.all([
+        exportAllCodDataForBackup(targetUserId).catch(() => ({ sheets: [], auditLogs: [] })),
+        loadAllHubAttendance(targetUserId).catch(() => []),
+        loadAllHubExpenses(targetUserId).catch(() => []),
+      ]);
+      codExportData = codRes;
+      attendanceRecords = attRes;
+      hubExpenses = expRes;
     } catch (err) {
-      console.warn('COD backup export note:', err);
+      console.warn('Master Excel backup auxiliary export note:', err);
     }
 
     try {
@@ -1050,10 +1078,12 @@ function MainCourierApp() {
         settings: userRateConfig,
         codSheets: codExportData.sheets,
         codAuditLogs: codExportData.auditLogs,
+        attendanceRecords,
+        hubExpenses,
       });
 
       setToastMessage({
-        text: `मास्टर एक्सेल (CSV) बैकअप डाउनलोड हुआ: ऑडिट ट्रेल व सभी लेजर रिकॉर्ड्स सुरक्षित सेव हो गए।`,
+        text: `मास्टर एक्सेल (CSV) बैकअप डाउनलोड हुआ: ऑडिट ट्रेल, हाजिरी, हब खर्च व सभी लेजर रिकॉर्ड्स सुरक्षित सेव हो गए।`,
         type: 'success',
       });
     } catch (err: any) {
@@ -2462,7 +2492,7 @@ function MainCourierApp() {
     });
   };
 
-  // Mark all entries as Paid with optional advance deduction
+  // Mark all entries as Paid with optional advance deduction, payment mode, and UTR
   const handleMarkEntriesPaid = async (
     entryIds: string[],
     advanceAmount: number = 0,
@@ -2477,6 +2507,10 @@ function MainCourierApp() {
       baseAmount: number;
       incentiveAmount: number;
       grossTotal: number;
+      bonusIncentiveAmount?: number;
+      advanceReason?: string;
+      paymentMode?: 'CASH' | 'UPI' | 'BANK';
+      paymentUtr?: string;
     }
   ) => {
     const nowIso = new Date().toISOString();
@@ -2520,9 +2554,12 @@ function MainCourierApp() {
         baseAmount: settlementDetails.baseAmount,
         incentiveAmount: settlementDetails.incentiveAmount,
         grossTotal: settlementDetails.grossTotal,
+        bonusIncentiveAmount: settlementDetails.bonusIncentiveAmount,
         advanceAmount: advanceAmount,
         advanceDate: advanceDate || undefined,
         advanceReason: (settlementDetails as any).advanceReason || undefined,
+        paymentMode: settlementDetails.paymentMode,
+        paymentUtr: settlementDetails.paymentUtr?.trim() || undefined,
         netTotal: settlementDetails.grossTotal - advanceAmount,
         paidAt: nowIso,
         status: 'PAID',
@@ -2538,25 +2575,37 @@ function MainCourierApp() {
       setSettlements(updatedSettlements);
       saveSettlementsToStorage(updatedSettlements, targetUid);
 
-      // Auto-deduct advance from rider running total if advance was deducted in settlement
+      // Auto-deduct advance cleanly without ever wiping out un-deducted or partial advances
       const targetRider = riders.find((r) => r.id === settlementDetails.riderId);
       if (targetRider) {
         let updatedRider: Rider = { ...targetRider };
+        const preFin = calculateRiderFinancialState(
+          targetRider.advances,
+          targetRider.incentives,
+          settlements,
+          targetRider.id
+        );
 
-        // 1. Advance settlement: An advance is ONLY settled if covered by actual gross earnings!
-        // If earnings are less than advanceAmount, exactly ONE residual debt entry is created (no doubling!).
-        const { updatedAdvances, newTotalAdvance } = executeSettlementAdvances(
+        // 1. Advance settlement: preserves ALL advances when advanceAmount === 0,
+        // and creates EXACTLY ONE clean residual adv_rem_* entry when partial or deficit.
+        const { updatedAdvances } = executeSettlementAdvances(
           targetRider.advances || [],
           settlementId,
           settlementDetails.grossTotal,
           advanceAmount,
           targetRider.id,
           settlementDetails.endDate || getTodayDateString(),
-          settlementDetails.startDate || ''
+          settlementDetails.startDate || '',
+          preFin.netAdvance,
+          (settlementDetails as any).advanceReason
         );
 
-        // 2. Incentive settlement: Permanently flag ALL active incentives (Timeless / State-Scoped):
+        // 2. Incentive settlement:
+        // Only settle active incentives if either advance was settled (offsetting) OR netIncentive > 0 (paid in grossTotal).
+        // If advanceAmount === 0 AND netIncentive === 0 (incentives were offsetting active advance), keep them untouched so netAdvance stays exact!
+        const shouldSettleActiveIncentives = advanceAmount > 0 || preFin.netIncentive > 0;
         const updatedIncentives = (targetRider.incentives || []).map((inc) => {
+          if (!shouldSettleActiveIncentives) return inc;
           const incAmt = Number(inc.amount) || 0;
           if (incAmt <= 0) return inc;
           if (!inc.isSettled && !inc.isPaid && (inc as any).status !== 'PAID' && !inc.settlementId) {
@@ -2564,6 +2613,7 @@ function MainCourierApp() {
               ...inc,
               isSettled: true,
               isPaid: true,
+              status: 'PAID',
               settledInPayoutId: settlementId,
               settledPayoutId: settlementId,
               settlementId: settlementId,
@@ -2572,17 +2622,23 @@ function MainCourierApp() {
           return inc;
         });
 
-        updatedRider.advances = updatedAdvances;
-        updatedRider.totalAdvance = newTotalAdvance;
-        updatedRider.incentives = updatedIncentives;
-        updatedRider.totalIncentive = 0;
-
         newSettlement.settledIncentiveIds = updatedIncentives
           .filter((i) => i.settledPayoutId === settlementId && i.isSettled)
           .map((i) => i.id);
         newSettlement.settledAdvanceIds = updatedAdvances
           .filter((a) => a.settledPayoutId === settlementId && a.isSettled)
           .map((a) => a.id);
+
+        const postFin = calculateRiderFinancialState(
+          updatedAdvances,
+          updatedIncentives,
+          updatedSettlements,
+          targetRider.id
+        );
+        updatedRider.advances = updatedAdvances;
+        updatedRider.totalAdvance = postFin.netAdvance;
+        updatedRider.incentives = updatedIncentives;
+        updatedRider.totalIncentive = postFin.netIncentive;
 
         saveSettlementsToStorage(updatedSettlements, targetUid);
 
@@ -2610,7 +2666,7 @@ function MainCourierApp() {
           }
         }
 
-        // Sync public statement ledger for this rider with zeroed settled balance
+        // Sync public statement ledger for this rider
         syncPublicRiderStatement(
           updatedRider,
           updatedRider.advances || [],
@@ -2646,6 +2702,166 @@ function MainCourierApp() {
     } else {
       setSyncStatus('local');
     }
+  };
+
+  // PIN-Protected Settlement Undo / Reverse (Zero audit loss, 100% Hisab-Kitab restoration)
+  const handleUndoSettlement = (settlement: SettlementRecord) => {
+    return executeWithPinVerification(async () => {
+      if (!settlement || settlement.status === 'CANCELLED') return;
+      const nowIso = new Date().toISOString();
+      const currentOwnerId = inspectedUser ? inspectedUser.uid : (currentUser?.uid || 'guest');
+      const currentOwnerEmail = inspectedUser ? (inspectedUser.email || '') : (currentUser?.email || '');
+      const sId = settlement.id;
+      const entryIdSet = new Set(settlement.entryIds || []);
+
+      // 1. Revert linked delivery entries back to Unpaid
+      const revertedEntries: DeliveryEntry[] = [];
+      const updatedEntries = entries.map((e) => {
+        if (entryIdSet.has(e.id) || e.settlementId === sId) {
+          const reverted: DeliveryEntry = {
+            ...e,
+            status: 'Unpaid' as const,
+            paidAt: undefined,
+            settlementId: undefined,
+            advanceAmount: undefined,
+            advanceDate: undefined,
+          };
+          revertedEntries.push(reverted);
+          return reverted;
+        }
+        return e;
+      });
+      updateEntries(updatedEntries);
+
+      // 2. Mark settlement CANCELLED (keeps immutable audit trail & satisfies Firestore no-delete rule)
+      const cancelledSettlement: SettlementRecord = {
+        ...settlement,
+        status: 'CANCELLED',
+        cancelledAt: nowIso,
+        cancelledBy: currentOwnerEmail || currentOwnerId,
+      };
+      const updatedSettlements = settlements.map((s) => (s.id === sId ? cancelledSettlement : s));
+      setSettlements(updatedSettlements);
+      saveSettlementsToStorage(updatedSettlements, targetUid);
+
+      // 3. Revert rider's settled advances & incentives + remove synthetic settlement advances
+      const targetRider = riders.find((r) => r.id === settlement.riderId);
+      if (targetRider) {
+        const settledAdvSet = new Set((settlement.settledAdvanceIds || []).map((id) => String(id).trim()));
+        const settledIncSet = new Set((settlement.settledIncentiveIds || []).map((id) => String(id).trim()));
+        const syntheticIds = new Set([`adv_rem_${sId}`, `adv_deficit_${sId}`, `adv_spot_${sId}`, `${sId}_rem`]);
+
+        const firestoreDeletedSyntheticAdvs: RiderAdvanceEntry[] = [];
+        const revertedAdvances: RiderAdvanceEntry[] = [];
+        const touchedAdvancesForFs: RiderAdvanceEntry[] = [];
+
+        (targetRider.advances || []).forEach((adv) => {
+          const aId = String(adv.id || '').trim();
+          if (syntheticIds.has(aId)) {
+            const softDel: RiderAdvanceEntry = {
+              ...adv,
+              isDeleted: true,
+              status: 'DELETED',
+              deletedAt: nowIso,
+              deletedBy: currentOwnerEmail || currentOwnerId,
+              deleteReason: 'सेटलमेंट रद्द (Undo Settlement)',
+            };
+            firestoreDeletedSyntheticAdvs.push(softDel);
+            return; // remove from active rider array
+          }
+          if (settledAdvSet.has(aId) || adv.settlementId === sId || adv.settledPayoutId === sId) {
+            const restored: RiderAdvanceEntry = {
+              ...adv,
+              isSettled: false,
+              isDeducted: false,
+              status: 'UNPAID',
+              settlementId: undefined,
+              settledPayoutId: undefined,
+              updatedAt: nowIso,
+            };
+            revertedAdvances.push(restored);
+            touchedAdvancesForFs.push(restored);
+          } else {
+            revertedAdvances.push(adv);
+          }
+        });
+
+        const touchedIncentivesForFs: RiderIncentiveEntry[] = [];
+        const revertedIncentives = (targetRider.incentives || []).map((inc) => {
+          const iId = String(inc.id || '').trim();
+          if (
+            settledIncSet.has(iId) ||
+            inc.settlementId === sId ||
+            inc.settledPayoutId === sId ||
+            inc.settledInPayoutId === sId
+          ) {
+            const restoredInc: RiderIncentiveEntry = {
+              ...inc,
+              isSettled: false,
+              isPaid: false,
+              status: 'UNPAID',
+              settlementId: undefined,
+              settledPayoutId: undefined,
+              settledInPayoutId: undefined,
+            };
+            touchedIncentivesForFs.push(restoredInc);
+            return restoredInc;
+          }
+          return inc;
+        });
+
+        const restoredFin = calculateRiderFinancialState(
+          revertedAdvances,
+          revertedIncentives,
+          updatedSettlements,
+          targetRider.id
+        );
+
+        const updatedRider: Rider = {
+          ...targetRider,
+          advances: revertedAdvances,
+          totalAdvance: restoredFin.netAdvance,
+          incentives: revertedIncentives,
+          totalIncentive: restoredFin.netIncentive,
+        };
+
+        const updatedRiders = riders.map((r) => (r.id === targetRider.id ? updatedRider : r));
+        setRiders(updatedRiders);
+        saveRidersToStorage(updatedRiders, targetUid);
+
+        if (targetUid) {
+          saveRiderToFirestore(targetUid, updatedRider, currentOwnerEmail).catch(() => {});
+          const allAdvSync = [...touchedAdvancesForFs, ...firestoreDeletedSyntheticAdvs];
+          if (allAdvSync.length > 0 || touchedIncentivesForFs.length > 0) {
+            syncSettledAdvancesAndIncentivesToFirestore(targetUid, allAdvSync, touchedIncentivesForFs, {
+              riderId: targetRider.id,
+              riderName: targetRider.name,
+              riderPhone: targetRider.phone,
+              createdBy: currentOwnerEmail || currentOwnerId,
+            }).catch(() => {});
+          }
+        }
+
+        syncPublicRiderStatement(
+          updatedRider,
+          updatedRider.advances || [],
+          updatedSettlements,
+          updatedEntries,
+          userRateConfig.hubSignature || 'कूरियर डिलीवरी हब',
+          userRateConfig.hubSignature
+        ).catch(() => {});
+      }
+
+      if (targetUid) {
+        setSyncStatus('syncing');
+        try {
+          await batchUpdateDeliveriesAndSettlement(targetUid, revertedEntries, cancelledSettlement, currentOwnerEmail);
+          setSyncStatus('synced');
+        } catch (err) {
+          console.error('Error undoing settlement in Firestore', err);
+        }
+      }
+    }, `सेटलमेंट रद्द करें (${settlement.riderName}: ${formatDateDisplay(settlement.startDate)} - ${formatDateDisplay(settlement.endDate)})`);
   };
 
   // Save Rider Advance Entry and sync public ledger sheet
@@ -3698,6 +3914,20 @@ function MainCourierApp() {
                 />
               )}
 
+              {/* Master Admin Exclusive: Instant 100% Lossless PDF Password Remover */}
+              {isSuperAdminUser && (
+                <button
+                  id="header-pdf-unlock-btn"
+                  type="button"
+                  onClick={() => setIsPdfUnlockOpen(true)}
+                  className="px-2 py-0.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/50 hover:border-amber-400 flex items-center gap-1 font-bold transition active:scale-95 cursor-pointer text-[11px] shadow-sm"
+                  title="PDF पासवर्ड हटाएँ (100% असली क्वालिटी • केवल एडमिन)"
+                >
+                  <LockOpen className="w-3 h-3 text-amber-300 shrink-0" />
+                  <span>PDF अनलॉक</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => setIsAttendanceOpen(true)}
@@ -4100,6 +4330,8 @@ function MainCourierApp() {
                 isVerifiedHub={isVerifiedHub}
                 userRateConfig={userRateConfig}
                 onMarkEntriesPaid={handleMarkEntriesPaid}
+                onUndoSettlement={handleUndoSettlement}
+                onUpdateRider={handleUpdateRider}
                 onToggleEntryStatus={handleToggleEntryStatus}
                 onNavigateToRiders={() => setActiveTab('riders')}
                 onViewLedger={handleViewLedger}
@@ -4296,7 +4528,17 @@ function MainCourierApp() {
         onOpenProfitLoss={() => setIsProfitLossOpen(true)}
         onOpenAttendance={() => setIsAttendanceOpen(true)}
         onOpenChangeSecurityPin={() => setIsChangePinModalOpen(true)}
+        onOpenPdfUnlock={() => setIsPdfUnlockOpen(true)}
       />
+
+      {/* Master Admin Exclusive: 100% Lossless Instant PDF Password Remover Modal */}
+      {isSuperAdminUser && (
+        <PdfUnlockModal
+          isOpen={isPdfUnlockOpen}
+          isSuperAdmin={isSuperAdminUser}
+          onClose={() => setIsPdfUnlockOpen(false)}
+        />
+      )}
 
       {/* Zero Data Loss - Recycle Bin & 30-Day Auto-Purge Recovery Modal */}
       <TrashRecoveryModal

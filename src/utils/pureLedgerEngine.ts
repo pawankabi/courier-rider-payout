@@ -242,7 +242,8 @@ export function calculatePureRiderLedger(
   const uniqueSalaries: any[] = [];
 
   (statement.salaries || []).forEach((s: any) => {
-    const key = `${s.startDate}_${s.endDate}`;
+    if (!s || String(s.status || '').trim().toUpperCase() === 'CANCELLED') return;
+    const key = `${s.startDate}_${s.endDate}_${s.id || ''}`;
     if (!seenSalKeys.has(key)) {
       seenSalKeys.add(key);
       uniqueSalaries.push(s);
@@ -252,13 +253,13 @@ export function calculatePureRiderLedger(
   if (externalSettlements && Array.isArray(externalSettlements)) {
     externalSettlements
       .filter((s: any) => {
-        if (!s) return false;
+        if (!s || String(s.status || '').trim().toUpperCase() === 'CANCELLED') return false;
         const sRiderId = String(s.riderId || '').trim();
         const sPhone = cleanPhone(s.riderPhone);
         return (targetRiderId && sRiderId === targetRiderId) || (targetPhone && sPhone && sPhone === targetPhone);
       })
       .forEach((s: any) => {
-        const key = `${s.startDate}_${s.endDate}`;
+        const key = `${s.startDate}_${s.endDate}_${s.id || ''}`;
         if (!seenSalKeys.has(key)) {
           seenSalKeys.add(key);
           uniqueSalaries.push(s);

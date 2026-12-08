@@ -21,6 +21,7 @@ import { calculateRiderFinancialState } from '../utils/masterAccountingEngine';
 import { getRiderStatementUrl } from '../utils/shareLink';
 import { formatAdvanceSmsText, dispatchAutomatedSms } from '../services/smsService';
 import { sendNativeBackgroundSms, isNativeAndroid } from '../services/nativeSms';
+import { openExternalLinkSafely } from '../utils/openExternalLink';
 
 interface Props {
   riders: Rider[];
@@ -442,7 +443,7 @@ export const AdvancesTab: React.FC<Props> = ({
                   const netAdv = getRiderNetAdvance(r);
                   return (
                     <option key={r.id} value={r.id}>
-                      {r.name} ({r.phone || 'No phone'}) - कुल बकाया एडवांस: ₹{formatINR(netAdv)}
+                      {r.name} ({r.phone || 'No phone'}) - कुल बकाया एडवांस: {formatINR(netAdv)}
                     </option>
                   );
                 })}
@@ -572,7 +573,7 @@ export const AdvancesTab: React.FC<Props> = ({
                 const netAdv = getRiderNetAdvance(r);
                 return (
                   <option key={r.id} value={r.id}>
-                    {r.name} (बकाया: ₹{formatINR(netAdv)})
+                    {r.name} (बकाया: {formatINR(netAdv)})
                   </option>
                 );
               })}
@@ -642,7 +643,7 @@ export const AdvancesTab: React.FC<Props> = ({
                         )}
                       </td>
                       <td className="p-3 text-right font-mono font-black text-rose-300 text-sm whitespace-nowrap">
-                        -₹{formatINR(entry.amount)}
+                        -{formatINR(entry.amount)}
                       </td>
                       <td className="p-3 text-center whitespace-nowrap">
                         <div className="flex items-center justify-center gap-1.5">
@@ -650,7 +651,7 @@ export const AdvancesTab: React.FC<Props> = ({
                             type="button"
                             onClick={() => {
                               if (onViewLedger) onViewLedger(rider.id);
-                              else window.open(getRiderStatementUrl(rider.id), '_blank');
+                              else openExternalLinkSafely(getRiderStatementUrl(rider.id));
                             }}
                             className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-750 text-slate-300 hover:text-white transition cursor-pointer"
                             title="ऑनलाइन खाता लेजर खोलें"
@@ -822,7 +823,7 @@ export const AdvancesTab: React.FC<Props> = ({
             <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs space-y-1">
               <div className="flex justify-between text-slate-300">
                 <span>राशि (Amount):</span>
-                <span className="font-mono font-bold text-rose-400">₹{formatINR(deletingAdvance.entry.amount)}</span>
+                <span className="font-mono font-bold text-rose-400">{formatINR(deletingAdvance.entry.amount)}</span>
               </div>
               <div className="flex justify-between text-slate-400 text-[11px]">
                 <span>विवरण (Reason):</span>

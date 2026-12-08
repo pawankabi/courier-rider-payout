@@ -28,6 +28,7 @@ import {
   STANDARD_DENOMINATIONS 
 } from '../../types';
 import { formatINR } from '../../utils/formatters';
+import { openExternalLinkSafely } from '../../utils/openExternalLink';
 import { 
   aggregateDailyDenominations, 
   formatDenominationShareText,
@@ -254,7 +255,7 @@ export const DailyConsolidatedDenominationSummary: React.FC<DailyConsolidatedDen
     setFormRecipient('');
     setFormDateTime(getInitialDateTime());
     setIsWithdrawalFormOpen(false);
-    showToast(`✅ ₹${formatINR(newRecord.totalAmount)} की निकासी (${newRecord.totalNotes} नोट) सफलतापूर्वक दर्ज की गई!`);
+    showToast(`✅ ${formatINR(newRecord.totalAmount)} की निकासी (${newRecord.totalNotes} नोट) सफलतापूर्वक दर्ज की गई!`);
   };
 
   const handleDeleteWithdrawal = (id: string) => {
@@ -281,7 +282,7 @@ export const DailyConsolidatedDenominationSummary: React.FC<DailyConsolidatedDen
   const handleWhatsAppInward = () => {
     const text = formatDenominationShareText(selectedDate, inwardSummary, hubName);
     const url = `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
-    window.open(url, '_blank', 'noopener,noreferrer');
+    openExternalLinkSafely(url);
   };
 
   const handleCopyVaultReport = () => {
@@ -294,7 +295,7 @@ export const DailyConsolidatedDenominationSummary: React.FC<DailyConsolidatedDen
   const handleWhatsAppVaultReport = () => {
     const text = formatVaultSummaryShareText(selectedDate, vaultSummary, withdrawals, hubName);
     const url = `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
-    window.open(url, '_blank', 'noopener,noreferrer');
+    openExternalLinkSafely(url);
   };
 
   // Base background styling matching surrounding theme
@@ -368,7 +369,7 @@ export const DailyConsolidatedDenominationSummary: React.FC<DailyConsolidatedDen
           }`}>
             <span>इनवर्ड कैश: </span>
             <strong className="text-sm font-black">
-              ₹{formatINR(inwardSummary.totalAmount || inwardSummary.totalCashDeposited)}
+              {formatINR(inwardSummary.totalAmount || inwardSummary.totalCashDeposited)}
             </strong>
           </div>
 
@@ -380,7 +381,7 @@ export const DailyConsolidatedDenominationSummary: React.FC<DailyConsolidatedDen
           }`}>
             <span>तिजोरी शेष: </span>
             <strong className="text-sm font-black">
-              ₹{formatINR(vaultSummary.netRemainingCash)}
+              {formatINR(vaultSummary.netRemainingCash)}
             </strong>
           </div>
 
@@ -498,7 +499,7 @@ export const DailyConsolidatedDenominationSummary: React.FC<DailyConsolidatedDen
                               ? isDarkTheme ? 'text-emerald-400' : 'text-emerald-700'
                               : isDarkTheme ? 'text-slate-500' : 'text-slate-400'
                           }`}>
-                            ₹{formatINR(item.subtotal)}
+                            {formatINR(item.subtotal)}
                           </span>
                         </div>
                       </div>
@@ -539,7 +540,7 @@ export const DailyConsolidatedDenominationSummary: React.FC<DailyConsolidatedDen
                       <span className={`font-mono font-black text-xl sm:text-2xl ${
                         isDarkTheme ? 'text-emerald-400' : 'text-emerald-700'
                       }`}>
-                        ₹{formatINR(inwardSummary.totalAmount)}
+                        {formatINR(inwardSummary.totalAmount)}
                       </span>
                     </div>
                   </div>
@@ -553,7 +554,7 @@ export const DailyConsolidatedDenominationSummary: React.FC<DailyConsolidatedDen
                     <div className="flex items-center gap-2">
                       <AlertCircle className="w-4 h-4 shrink-0 text-amber-600" />
                       <span>
-                        कुछ राइडर्स का कुल कैश <strong>₹{formatINR(inwardSummary.totalCashDeposited)}</strong> है, जिसमें से <strong>₹{formatINR(inwardSummary.totalAmount)}</strong> का नोट विवरण दर्ज है (शेष: ₹{formatINR(inwardSummary.totalCashDeposited - inwardSummary.totalAmount)} का नोट विवरण पेंडिंग है)।
+                        कुछ राइडर्स का कुल कैश <strong>{formatINR(inwardSummary.totalCashDeposited)}</strong> है, जिसमें से <strong>{formatINR(inwardSummary.totalAmount)}</strong> का नोट विवरण दर्ज है (शेष: {formatINR(inwardSummary.totalCashDeposited - inwardSummary.totalAmount)} का नोट विवरण पेंडिंग है)।
                       </span>
                     </div>
                   </div>
@@ -636,7 +637,7 @@ export const DailyConsolidatedDenominationSummary: React.FC<DailyConsolidatedDen
                     </h5>
                   </div>
                   <span className="text-[11px] font-mono font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-md border border-amber-300">
-                    तिजोरी में उपलब्ध: ₹{formatINR(vaultSummary.netRemainingCash)}
+                    तिजोरी में उपलब्ध: {formatINR(vaultSummary.netRemainingCash)}
                   </span>
                 </div>
 
@@ -755,7 +756,7 @@ export const DailyConsolidatedDenominationSummary: React.FC<DailyConsolidatedDen
                             </div>
                           ) : formNotes[val] && parseInt(formNotes[val], 10) > 0 ? (
                             <div className="text-[10px] font-mono font-bold text-emerald-600 text-right mt-1">
-                              = ₹{formatINR(parseInt(formNotes[val], 10) * val)}
+                              = {formatINR(parseInt(formNotes[val], 10) * val)}
                             </div>
                           ) : null}
                         </div>
@@ -772,7 +773,7 @@ export const DailyConsolidatedDenominationSummary: React.FC<DailyConsolidatedDen
                     <div className="text-xs">
                       <span className="text-slate-500 block">इस निकासी का कुल योग:</span>
                       <span className="font-mono font-black text-sm text-slate-900 dark:text-white">
-                        {currentFormCalc.formTotalNotes} नोट • ₹{formatINR(currentFormCalc.formTotalAmount)}
+                        {currentFormCalc.formTotalNotes} नोट • {formatINR(currentFormCalc.formTotalAmount)}
                       </span>
                     </div>
                   </div>
@@ -806,7 +807,7 @@ export const DailyConsolidatedDenominationSummary: React.FC<DailyConsolidatedDen
                     <span>आज की दर्ज निकासी सूचि ({withdrawals.length} निकासी):</span>
                   </span>
                   <span className="font-mono text-rose-600 dark:text-rose-400">
-                    कुल निकाली गई राशि: -₹{formatINR(vaultSummary.withdrawnTotalAmount)} ({vaultSummary.withdrawnTotalNotes} नोट)
+                    कुल निकाली गई राशि: -{formatINR(vaultSummary.withdrawnTotalAmount)} ({vaultSummary.withdrawnTotalNotes} नोट)
                   </span>
                 </div>
 
@@ -851,7 +852,7 @@ export const DailyConsolidatedDenominationSummary: React.FC<DailyConsolidatedDen
                       <div className="flex items-center gap-3 self-end sm:self-auto shrink-0">
                         <div className="text-right">
                           <span className="font-mono font-black text-rose-600 dark:text-rose-400 text-sm block">
-                            -₹{formatINR(w.totalAmount)}
+                            -{formatINR(w.totalAmount)}
                           </span>
                           <span className="text-[10px] text-slate-400 font-mono">
                             {w.totalNotes} नोट
@@ -937,7 +938,7 @@ export const DailyConsolidatedDenominationSummary: React.FC<DailyConsolidatedDen
                   </span>
                   <div className="flex items-baseline justify-between mt-1">
                     <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 text-base sm:text-lg">
-                      ₹{formatINR(vaultSummary.inwardTotalAmount)}
+                      {formatINR(vaultSummary.inwardTotalAmount)}
                     </span>
                     <span className="font-mono text-xs text-slate-500">
                       {vaultSummary.inwardTotalNotes} नोट
@@ -954,7 +955,7 @@ export const DailyConsolidatedDenominationSummary: React.FC<DailyConsolidatedDen
                   </span>
                   <div className="flex items-baseline justify-between mt-1">
                     <span className="font-mono font-bold text-rose-600 dark:text-rose-400 text-base sm:text-lg">
-                      -₹{formatINR(vaultSummary.withdrawnTotalAmount)}
+                      -{formatINR(vaultSummary.withdrawnTotalAmount)}
                     </span>
                     <span className="font-mono text-xs text-slate-500">
                       {vaultSummary.withdrawnTotalNotes} नोट
@@ -973,7 +974,7 @@ export const DailyConsolidatedDenominationSummary: React.FC<DailyConsolidatedDen
                   </span>
                   <div className="flex items-baseline justify-between mt-1">
                     <span className="font-mono font-black text-indigo-700 dark:text-indigo-300 text-lg sm:text-xl">
-                      ₹{formatINR(vaultSummary.netRemainingCash)}
+                      {formatINR(vaultSummary.netRemainingCash)}
                     </span>
                     <span className="font-mono font-bold text-xs text-indigo-700 dark:text-indigo-300">
                       {vaultSummary.netRemainingNotes} नोट
@@ -1009,7 +1010,7 @@ export const DailyConsolidatedDenominationSummary: React.FC<DailyConsolidatedDen
                           <span className={`font-mono font-black text-sm ${
                             item.remainingCount > 0 ? 'text-indigo-900 dark:text-indigo-200' : 'text-slate-400'
                           }`}>
-                            ₹{formatINR(item.remainingAmount)}
+                            {formatINR(item.remainingAmount)}
                           </span>
                         </div>
 

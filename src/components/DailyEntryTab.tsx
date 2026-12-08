@@ -82,12 +82,21 @@ export const DailyEntryTab: React.FC<Props> = ({
 
   const initialDraft = getInitialDraft();
 
-  // Form State with initial draft recovery
+  // Only show Active riders in Daily Entry (Inactive riders stay hidden until re-activated)
+  const activeRiders = useMemo(
+    () => riders.filter((r) => !r.isDeleted && r.active !== false && r.status !== 'inactive'),
+    [riders]
+  );
+
+  // Form State with initial draft recovery (never auto-select an inactive rider)
   const [selectedRiderId, setSelectedRiderId] = useState<string>(() => {
-    if (initialDraft?.selectedRiderId) {
+    if (
+      initialDraft?.selectedRiderId &&
+      activeRiders.some((r) => r.id === initialDraft.selectedRiderId)
+    ) {
       return initialDraft.selectedRiderId;
     }
-    return riders.length > 0 ? riders[0].id : '';
+    return activeRiders.length > 0 ? activeRiders[0].id : '';
   });
 
   const [date, setDate] = useState<string>(() => {
@@ -119,18 +128,20 @@ export const DailyEntryTab: React.FC<Props> = ({
   // Smart Festival Alert
   const festivalAlert = useMemo(() => getFestivalAlert(), []);
 
-  // Automatically keep selectedRiderId valid and synchronized whenever riders list is restored or updated
+  // Automatically keep selectedRiderId valid and restricted strictly to active riders
   useEffect(() => {
-    if (riders.length > 0) {
-      if (!selectedRiderId || !riders.some((r) => r.id === selectedRiderId)) {
-        if (initialDraft?.selectedRiderId && riders.some((r) => r.id === initialDraft.selectedRiderId)) {
+    if (activeRiders.length > 0) {
+      if (!selectedRiderId || !activeRiders.some((r) => r.id === selectedRiderId)) {
+        if (initialDraft?.selectedRiderId && activeRiders.some((r) => r.id === initialDraft.selectedRiderId)) {
           setSelectedRiderId(initialDraft.selectedRiderId);
         } else {
-          setSelectedRiderId(riders[0].id);
+          setSelectedRiderId(activeRiders[0].id);
         }
       }
+    } else if (selectedRiderId !== '') {
+      setSelectedRiderId('');
     }
-  }, [riders, selectedRiderId, initialDraft]);
+  }, [activeRiders, selectedRiderId, initialDraft]);
 
   // Auto-Save in-progress draft on EVERY keystroke or field change
   useEffect(() => {
@@ -183,8 +194,10 @@ export const DailyEntryTab: React.FC<Props> = ({
     setParcels('');
     setHasIncentive(true);
     setNotes('');
-    if (riders.length > 0) {
-      setSelectedRiderId(riders[0].id);
+    if (activeRiders.length > 0) {
+      setSelectedRiderId(activeRiders[0].id);
+    } else {
+      setSelectedRiderId('');
     }
   };
 
@@ -193,6 +206,27 @@ export const DailyEntryTab: React.FC<Props> = ({
   // In-App Confirm Delete Entry State (Android WebView safe, zero window.confirm)
   const [deletingDailyEntry, setDeletingDailyEntry] = useState<DeliveryEntry | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [showDuplicateGuard, setShowDuplicateGuard] = useState<boolean>(false);
+
+  // Detect if selected rider already has delivery entries on the chosen date
+  const existingSameDayEntries = useMemo(() => {
+    if (!selectedRiderId || !date) return [];
+    return entries.filter((e) => !e.isDeleted && e.riderId === selectedRiderId && e.date === date);
+  }, [entries, selectedRiderId, date]);
+
+  const existingSameDayParcels = useMemo(
+    () => existingSameDayEntries.reduce((sum, e) => sum + (Number(e.parcels) || 0), 0),
+    [existingSameDayEntries]
+  );
+  const existingSameDayEarnings = useMemo(
+    () => existingSameDayEntries.reduce((sum, e) => sum + (Number(e.totalEarnings) || 0), 0),
+    [existingSameDayEntries]
+  );
+
+  // Reset duplicate guard whenever rider or date changes
+  useEffect(() => {
+    setShowDuplicateGuard(false);
+  }, [selectedRiderId, date]);
 
   // Instant 1-Tap SMS / WhatsApp popup state on save
   const [instantShareData, setInstantShareData] = useState<{
@@ -204,7 +238,7 @@ export const DailyEntryTab: React.FC<Props> = ({
   } | null>(null);
 
   // Dynamic Rate Calculations
-  const selectedRider = riders.find((r) => r.id === selectedRiderId);
+  const selectedRider = activeRiders.find((r) => r.id === selectedRiderId);
   const activeBaseRate = 
     typeof selectedRider?.baseRate === 'number'
       ? selectedRider.baseRate
@@ -236,21 +270,8 @@ export const DailyEntryTab: React.FC<Props> = ({
     .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime() || b.createdAt.localeCompare(a.createdAt))
     .slice(0, 10);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError(null);
-
-    if (!selectedRiderId) {
-      setFormError('कृपया पहले एक राइडर चुनें या जोड़ें।');
-      return;
-    }
-
-    if (parcelCount <= 0) {
-      setFormError('कृपया डिलीवरी पार्सल की मान्य संख्या दर्ज करें (> 0)।');
-      return;
-    }
-
-    const rider = riders.find((r) => r.id === selectedRiderId);
+  const commitAddEntry = () => {
+    const rider = activeRiders.find((r) => r.id === selectedRiderId);
     if (!rider) return;
 
     onAddEntry({
@@ -278,10 +299,34 @@ export const DailyEntryTab: React.FC<Props> = ({
       localStorage.removeItem(DAILY_ENTRY_DRAFT_KEY);
     } catch {}
     setIsDraftRestored(false);
+    setShowDuplicateGuard(false);
 
     // Reset notes and parcels for next entry
     setNotes('');
     setParcels('');
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+
+    if (!selectedRiderId) {
+      setFormError('कृपया पहले एक राइडर चुनें या जोड़ें।');
+      return;
+    }
+
+    if (parcelCount <= 0) {
+      setFormError('कृपया डिलीवरी पार्सल की मान्य संख्या दर्ज करें (> 0)।');
+      return;
+    }
+
+    // Duplicate same-day guard: warn admin before accidentally double-entering same rider + date
+    if (existingSameDayEntries.length > 0 && !showDuplicateGuard) {
+      setShowDuplicateGuard(true);
+      return;
+    }
+
+    commitAddEntry();
   };
 
   const handleQuickAddParcels = (addQty: number) => {
@@ -386,19 +431,23 @@ export const DailyEntryTab: React.FC<Props> = ({
           </div>
         </div>
 
-        {riders.length === 0 ? (
+        {activeRiders.length === 0 ? (
           <div className="text-center py-8 px-4 rounded-xl bg-slate-900/70 border border-slate-700/60">
             <AlertCircle className="w-8 h-8 text-amber-400 mx-auto mb-2" />
-            <p className="text-sm font-semibold text-slate-200">No Courier Riders Found</p>
+            <p className="text-sm font-semibold text-slate-200">
+              {riders.length === 0 ? 'कोई राइडर नहीं मिला (No Riders Found)' : 'कोई सक्रिय (Active) राइडर नहीं है'}
+            </p>
             <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto">
-              Please add at least one rider to start logging daily deliveries.
+              {riders.length === 0
+                ? 'दैनिक डिलीवरी दर्ज करने के लिए पहले कम से कम एक राइडर जोड़ें।'
+                : 'सभी राइडर अभी Inactive (निष्क्रिय) हैं। Daily Entry के लिए Riders टैब से राइडर को Active करें।'}
             </p>
             <button
               onClick={onNavigateToRiders}
               className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white rounded-xl shadow transition"
             >
               <Plus className="w-4 h-4" />
-              <span>Add First Rider</span>
+              <span>{riders.length === 0 ? 'Add First Rider' : 'Riders टैब में जाएं'}</span>
             </button>
           </div>
         ) : (
@@ -455,7 +504,7 @@ export const DailyEntryTab: React.FC<Props> = ({
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-sm font-medium text-slate-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition appearance-none"
                     required
                   >
-                    {riders.map((rider) => (
+                    {activeRiders.map((rider) => (
                       <option key={rider.id} value={rider.id}>
                         {rider.name} • {rider.phone}
                       </option>
@@ -468,7 +517,7 @@ export const DailyEntryTab: React.FC<Props> = ({
 
                 {/* Quick Call & Contact Pill for Selected Rider */}
                 {(() => {
-                  const currentRider = riders.find((r) => r.id === selectedRiderId);
+                  const currentRider = activeRiders.find((r) => r.id === selectedRiderId);
                   if (!currentRider) return null;
                   return (
                     <div className="mt-1.5 flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-900/80 border border-slate-800 text-xs">
@@ -685,6 +734,56 @@ export const DailyEntryTab: React.FC<Props> = ({
                 </div>
               </div>
             </div>
+
+            {/* Proactive Duplicate Same-Day Info Notice */}
+            {existingSameDayEntries.length > 0 && !showDuplicateGuard && (
+              <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-500/40 text-xs text-amber-200 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-bold text-amber-300">सूचना: इस तारीख की एंट्री पहले से दर्ज है</span>
+                  <p className="text-[11px] text-amber-100/90 mt-0.5">
+                    {selectedRider?.name || 'इस राइडर'} के लिए <strong>{formatDateDisplay(date)}</strong> को पहले से{' '}
+                    <strong>{existingSameDayEntries.length}</strong> एंट्री ({existingSameDayParcels} पैकेट •{' '}
+                    {formatINR(existingSameDayEarnings)}) दर्ज हैं। यदि आप गलती से दोबारा एंट्री नहीं कर रहे हैं तो आगे बढ़ें।
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* Explicit Duplicate Confirmation Guard Card */}
+            {showDuplicateGuard && existingSameDayEntries.length > 0 && (
+              <div className="p-4 rounded-2xl bg-amber-950/80 border-2 border-amber-400/70 text-xs text-amber-100 space-y-3 shadow-lg animate-in fade-in">
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="font-extrabold text-amber-300 text-sm">
+                      डुप्लीकेट एंट्री चेतावनी (Duplicate Entry Alert)
+                    </div>
+                    <p className="text-xs text-amber-100 mt-1">
+                      <strong>{selectedRider?.name}</strong> के लिए <strong>{formatDateDisplay(date)}</strong> को पहले से{' '}
+                      <strong>{existingSameDayParcels} पैकेट ({formatINR(existingSameDayEarnings)})</strong> दर्ज हैं।
+                      क्या आप वाकई उसी तारीख की एक और नई एंट्री ({parcelCount} पैकेट • {formatINR(totalEarnings)}) जोड़ना चाहते हैं?
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowDuplicateGuard(false)}
+                    className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs transition cursor-pointer"
+                  >
+                    रद्द करें (Cancel)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={commitAddEntry}
+                    className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs transition cursor-pointer shadow-md"
+                  >
+                    हाँ, फिर भी जोड़ें (Add Anyway)
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Submit Action */}
             <div className="space-y-2">

@@ -12,6 +12,9 @@ export interface PDFReportOptions {
   entries: DeliveryEntry[];
   advanceAmount?: number;
   advanceDate?: string;
+  bonusIncentive?: number;
+  paymentMode?: string;
+  paymentUtr?: string;
   isSettlementReceipt?: boolean;
   riders?: Rider[];
   userRateConfig?: UserRateConfig;
@@ -138,6 +141,9 @@ export async function generatePayoutPDF(options: PDFReportOptions): Promise<void
     entries,
     advanceAmount = 0,
     advanceDate,
+    bonusIncentive = 0,
+    paymentMode,
+    paymentUtr,
     riders = [],
     userRateConfig,
     hubName,
@@ -191,7 +197,9 @@ export async function generatePayoutPDF(options: PDFReportOptions): Promise<void
   const totalParcels = entries.reduce((sum, e) => sum + (Number(e?.parcels) || 0), 0);
   const totalBase = entries.reduce((sum, e) => sum + (Number(e?.baseAmount) || 0), 0);
   const totalIncentive = entries.reduce((sum, e) => sum + (Number(e?.incentiveAmount) || 0), 0);
-  const grandTotal = entries.reduce((sum, e) => sum + (Number(e?.totalEarnings) || 0), 0);
+  const deliveryTotal = entries.reduce((sum, e) => sum + (Number(e?.totalEarnings) || 0), 0);
+  const safeBonus = Math.max(0, Number(bonusIncentive) || 0);
+  const grandTotal = deliveryTotal + safeBonus;
   const safeAdvance = Number(advanceAmount) || 0;
   const finalNetTotal = Math.max(0, grandTotal - safeAdvance);
   const totalPaid = entries.filter((e) => e?.status === 'Paid').reduce((sum, e) => sum + (Number(e?.totalEarnings) || 0), 0);
@@ -245,15 +253,26 @@ export async function generatePayoutPDF(options: PDFReportOptions): Promise<void
       : singleRiderName;
     doc.text(`Rider: ${riderDisplay}`, 36, 122);
 
+    let metaY = 136;
+    if (safeBonus > 0) {
+      doc.text(`Additional Bonus / Incentive: +Rs. ${safeBonus.toLocaleString('en-IN')}`, 36, metaY);
+      metaY += 12;
+    }
     if (advanceAmount > 0) {
       const advDateText = advanceDate ? ` (Date: ${formatDateDisplay(advanceDate)})` : '';
-      doc.text(`Advance Deducted: Rs. ${advanceAmount.toLocaleString('en-IN')}${advDateText}`, 36, 136);
+      doc.text(`Advance Deducted: Rs. ${advanceAmount.toLocaleString('en-IN')}${advDateText}`, 36, metaY);
+      metaY += 12;
+    }
+    if (paymentMode || paymentUtr) {
+      const payText = `Payment Info: ${paymentMode || 'CASH'}${paymentUtr ? ` | UTR / Ref: ${paymentUtr}` : ''}`;
+      doc.text(payText, 36, metaY);
+      metaY += 12;
     }
 
     // KPI Summary Card Block
     const rawNet = grandTotal - advanceAmount;
     const isRiderDeficit = rawNet < 0;
-    const startY = advanceAmount > 0 ? 146 : 138;
+    const startY = Math.max(138, metaY + 6);
     const kpis = advanceAmount > 0
       ? [
           { label: 'TOTAL PARCELS', value: `${totalParcels.toLocaleString('en-IN')}`, color: [15, 23, 42] as [number, number, number] },
@@ -440,53 +459,63 @@ export async function generatePayoutPDF(options: PDFReportOptions): Promise<void
       summaryY = 40;
     }
 
-    const boxW = 240;
-    const boxH = advanceAmount > 0 ? 76 : 52;
+    const boxW = 248;
+    const hasBonusRow = safeBonus > 0;
+    const hasAdvRow = advanceAmount > 0;
+    const boxH = 52 + (hasBonusRow ? 18 : 0) + (hasAdvRow ? 24 : 0);
     const boxX = pageWidth - 36 - boxW;
 
     doc.setFillColor(248, 250, 252);
     doc.setDrawColor(203, 213, 225);
     doc.roundedRect(boxX, summaryY, boxW, boxH, 4, 4, 'FD');
 
+    let rowY = summaryY + 16;
     doc.setFontSize(8.5);
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(71, 85, 105);
-    doc.text('Gross Delivery Total:', boxX + 12, summaryY + 16);
+    doc.text('Gross Delivery Total:', boxX + 12, rowY);
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(15, 23, 42);
-    doc.text(`Rs. ${grandTotal.toLocaleString('en-IN')}`, boxX + boxW - 12, summaryY + 16, { align: 'right' });
+    doc.text(`Rs. ${deliveryTotal.toLocaleString('en-IN')}`, boxX + boxW - 12, rowY, { align: 'right' });
 
-    if (advanceAmount > 0) {
+    if (hasBonusRow) {
+      rowY += 16;
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(16, 122, 68);
+      doc.text('Additional Bonus / Incentive:', boxX + 12, rowY);
+      doc.setFont('helvetica', 'bold');
+      doc.text(`+ Rs. ${safeBonus.toLocaleString('en-IN')}`, boxX + boxW - 12, rowY, { align: 'right' });
+    }
+
+    if (hasAdvRow) {
+      rowY += 16;
       const advDateText = advanceDate ? ` (${formatDateDisplay(advanceDate)})` : '';
       doc.setFont('helvetica', 'normal');
       doc.setTextColor(185, 28, 28);
-      doc.text(`Advance Deducted${advDateText}:`, boxX + 12, summaryY + 34);
+      doc.text(`Advance Deducted${advDateText}:`, boxX + 12, rowY);
       doc.setFont('helvetica', 'bold');
-      doc.text(`- Rs. ${advanceAmount.toLocaleString('en-IN')}`, boxX + boxW - 12, summaryY + 34, { align: 'right' });
+      doc.text(`- Rs. ${advanceAmount.toLocaleString('en-IN')}`, boxX + boxW - 12, rowY, { align: 'right' });
+    }
 
-      doc.setDrawColor(203, 213, 225);
-      doc.line(boxX + 10, summaryY + 44, boxX + boxW - 10, summaryY + 44);
+    rowY += 10;
+    doc.setDrawColor(203, 213, 225);
+    doc.line(boxX + 10, rowY, boxX + boxW - 10, rowY);
 
-      doc.setFontSize(10);
-      doc.setFont('helvetica', 'bold');
-      if (isRiderDeficit) {
-        doc.setTextColor(185, 28, 28);
-        doc.text('Final Net Due (From Rider):', boxX + 12, summaryY + 62);
-        doc.text(`- Rs. ${Math.abs(rawNet).toLocaleString('en-IN')}`, boxX + boxW - 12, summaryY + 62, { align: 'right' });
-      } else {
-        doc.setTextColor(16, 122, 68);
-        doc.text('Final Net Total:', boxX + 12, summaryY + 62);
-        doc.text(`Rs. ${finalNetTotal.toLocaleString('en-IN')}`, boxX + boxW - 12, summaryY + 62, { align: 'right' });
-      }
+    rowY += 16;
+    doc.setFontSize(10);
+    doc.setFont('helvetica', 'bold');
+    if (hasAdvRow && isRiderDeficit) {
+      doc.setTextColor(185, 28, 28);
+      doc.text('Final Net Due (From Rider):', boxX + 12, rowY);
+      doc.text(`- Rs. ${Math.abs(rawNet).toLocaleString('en-IN')}`, boxX + boxW - 12, rowY, { align: 'right' });
+    } else if (hasAdvRow) {
+      doc.setTextColor(16, 122, 68);
+      doc.text('Final Net Total:', boxX + 12, rowY);
+      doc.text(`Rs. ${finalNetTotal.toLocaleString('en-IN')}`, boxX + boxW - 12, rowY, { align: 'right' });
     } else {
-      doc.setDrawColor(203, 213, 225);
-      doc.line(boxX + 10, summaryY + 26, boxX + boxW - 10, summaryY + 26);
-
-      doc.setFontSize(10);
-      doc.setFont('helvetica', 'bold');
       doc.setTextColor(37, 99, 235);
-      doc.text('Final Net Total:', boxX + 12, summaryY + 42);
-      doc.text(`Rs. ${grandTotal.toLocaleString('en-IN')}`, boxX + boxW - 12, summaryY + 42, { align: 'right' });
+      doc.text('Final Net Total:', boxX + 12, rowY);
+      doc.text(`Rs. ${grandTotal.toLocaleString('en-IN')}`, boxX + boxW - 12, rowY, { align: 'right' });
     }
 
     // Signatures

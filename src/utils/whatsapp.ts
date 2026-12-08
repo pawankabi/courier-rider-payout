@@ -1,5 +1,6 @@
 import { formatINR, formatDateDisplay } from './formatters';
 import { getRiderStatementUrl, ensureProductionStatementUrl } from './shareLink';
+import { openExternalLinkSafely } from './openExternalLink';
 
 export interface WhatsAppSlipData {
   riderId?: string;
@@ -19,6 +20,8 @@ export interface WhatsAppSlipData {
   advanceDate?: string;
   advanceReason?: string;
   netAmount?: number; // Final Net Amount
+  paymentMode?: string;
+  paymentUtr?: string;
   status: 'PAID' | 'UNPAID';
   settledDate?: string;
   daysWorkedCount?: number;
@@ -38,6 +41,10 @@ export function generateWhatsAppMessage(data: WhatsAppSlipData): string {
         minute: '2-digit',
       })}`
     : '';
+  const paymentMetaText =
+    data.paymentMode || data.paymentUtr
+      ? `\n💳 *Payment Mode:* ${data.paymentMode || 'CASH'}${data.paymentUtr ? ` | *UTR:* ${data.paymentUtr}` : ''}`
+      : '';
 
   const grossTotal = data.totalAmount;
   const advance = data.advanceAmount || 0;
@@ -74,11 +81,12 @@ export function generateWhatsAppMessage(data: WhatsAppSlipData): string {
     `• Advance Deducted: *${advance > 0 ? `-${formatINR(advance)}` : '₹0'}*${advanceDateText}${advanceReasonText}\n` +
     `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
     (isRecovery
-      ? `⚠️ *RECOVERY DUE (राइडर से लेना बाकी):* *-₹${formatINR(netDue).replace('₹', '')}*\n` +
+      ? `⚠️ *RECOVERY DUE (राइडर से लेना बाकी):* *-${formatINR(netDue)}*\n` +
         `📌 *STATUS:* ⏳ *ADVANCE RECOVERY PENDING*\n` +
         `⚠️ *आवश्यक सूचना:* कृपया यह बकाया राशि आज ही कार्यालय में जमा कर दें ताकि कार्यालय के बाकी राइडर्स को भी समय पर भुगतान किया जा सके।\n`
       : `💰 *FINAL NET ${data.status === 'PAID' ? 'PAID' : 'PAYABLE'} AMOUNT:* *${formatINR(netDue)}*\n` +
         `📌 *PAYMENT STATUS:* ${statusEmoji} *${data.status}*\n`) +
+    paymentMetaText +
     settledText +
     statementText +
     `\n━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
@@ -90,5 +98,5 @@ export function openWhatsAppSlip(data: WhatsAppSlipData): void {
   const message = generateWhatsAppMessage(data);
   const cleanPhone = data.phone.replace(/\D/g, '');
   const url = `https://wa.me/91${cleanPhone}?text=${encodeURIComponent(message)}`;
-  window.open(url, '_blank', 'noopener,noreferrer');
+  openExternalLinkSafely(url);
 }

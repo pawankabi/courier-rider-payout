@@ -160,6 +160,7 @@ try {
   fs.cpSync(companionDir, riderAssetsDir, { recursive: true });
   fs.rmSync(path.join(riderAssetsDir, 'downloads'), { recursive: true, force: true });
   fs.rmSync(path.join(riderAssetsDir, 'assets', 'aistudio'), { recursive: true, force: true });
+  fs.rmSync(path.join(riderAssetsDir, 'wasm'), { recursive: true, force: true });
 
   const riderCapConfig = {
     appId: 'com.courierpayout.rider',

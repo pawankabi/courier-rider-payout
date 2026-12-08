@@ -2946,6 +2946,17 @@ export async function syncPublicRiderStatement(
       localTombs.advanceIds.forEach((id) => deletedAdvIds.add(id));
     }
 
+    // Track cancelled settlement IDs so their synthetic residual/spot advances & salary rows are removed cleanly
+    const cancelledSettlementIds = new Set<string>();
+    (settlements || []).forEach((s) => {
+      if (s && String(s.status || '').trim().toUpperCase() === 'CANCELLED' && s.id) {
+        cancelledSettlementIds.add(String(s.id).trim());
+        deletedAdvIds.add(`adv_rem_${s.id}`);
+        deletedAdvIds.add(`adv_deficit_${s.id}`);
+        deletedAdvIds.add(`adv_spot_${s.id}`);
+      }
+    });
+
     const advMap = new Map<string, RiderAdvanceEntry>();
     if (!options?.isAccountReset && existingDocData && Array.isArray(existingDocData.advances)) {
       existingDocData.advances.forEach((a) => {
@@ -2958,6 +2969,8 @@ export async function syncPublicRiderStatement(
     }
     callerAdvancesRaw.forEach((a) => {
       if (!a || !isNotDeleted(a) || isSyntheticSettlementAdv(a)) return;
+      const cleanId = String(a.id || '').replace(/^adv-/, '').trim();
+      if (a.id && (deletedAdvIds.has(a.id) || deletedAdvIds.has(cleanId))) return;
       const key = String(a.id || `${a.date}_${a.amount}_${a.reason}`).trim();
       const prev = advMap.get(key);
       advMap.set(key, prev ? { ...prev, ...a } : a);
@@ -2968,7 +2981,8 @@ export async function syncPublicRiderStatement(
     const salMap = new Map<string, any>();
     if (!options?.isAccountReset && existingDocData && Array.isArray(existingDocData.salaries)) {
       existingDocData.salaries.forEach((s: any) => {
-        if (!s || s.isDeleted) return;
+        if (!s || s.isDeleted || String(s.status || '').trim().toUpperCase() === 'CANCELLED') return;
+        if (s.id && cancelledSettlementIds.has(String(s.id).trim())) return;
         const key = s.id || `${s.startDate}_${s.endDate}`;
         salMap.set(key, s);
       });
@@ -2979,6 +2993,10 @@ export async function syncPublicRiderStatement(
         .filter((s) => !s.isDeleted && (s.riderId === rider.id || (rider.phone && (s as any).riderPhone === rider.phone)))
         .forEach((s) => {
           const key = s.id || `${s.startDate}_${s.endDate}`;
+          if (String(s.status || '').trim().toUpperCase() === 'CANCELLED') {
+            salMap.delete(key);
+            return;
+          }
           salMap.set(key, {
             id: s.id,
             startDate: s.startDate,
@@ -3004,7 +3022,7 @@ export async function syncPublicRiderStatement(
         const snapSettle = await getDocs(qSettle);
         snapSettle.docs.forEach((d) => {
           const s = d.data() as SettlementRecord;
-          if (!s || s.isDeleted) return;
+          if (!s || s.isDeleted || String(s.status || '').trim().toUpperCase() === 'CANCELLED') return;
           const key = s.id || `${s.startDate}_${s.endDate}`;
           salMap.set(key, {
             id: s.id,

@@ -144,17 +144,17 @@ export function formatDenominationShareText(
     text += `(कोई नोट विवरण दर्ज नहीं किया गया)\n`;
   } else {
     summary.activeItems.forEach((item) => {
-      text += `• ₹${item.value} × ${item.count} नोट = ₹${formatINR(item.subtotal)}\n`;
+      text += `• ₹${item.value} × ${item.count} नोट = ${formatINR(item.subtotal)}\n`;
     });
   }
 
   text += `━━━━━━━━━━━━━━━━━━━━━\n`;
   text += `🔢 *कुल नोट (Total Notes):* ${summary.totalNotes}\n`;
-  text += `💰 *कुल कैश (Grand Total Cash):* ₹${formatINR(summary.totalAmount || summary.totalCashDeposited)}\n`;
+  text += `💰 *कुल कैश (Grand Total Cash):* ${formatINR(summary.totalAmount || summary.totalCashDeposited)}\n`;
   
   if (summary.totalCashDeposited > summary.totalAmount) {
     const diff = summary.totalCashDeposited - summary.totalAmount;
-    text += `⚠️ *बिना नोट विवरण वाला कैश:* ₹${formatINR(diff)}\n`;
+    text += `⚠️ *बिना नोट विवरण वाला कैश:* ${formatINR(diff)}\n`;
   }
   
   text += `\n_Generated via Courier Payout Pro_`;
@@ -279,26 +279,26 @@ export function formatVaultSummaryShareText(
   text += `📅 *तारीख:* ${date}\n`;
   text += `━━━━━━━━━━━━━━━━━━━━━\n`;
   text += `📥 *कुल इनवर्ड कैश (Rider COD Inward):*\n`;
-  text += `  • कुल नोट: ${vaultSummary.inwardTotalNotes} | कुल कैश: ₹${formatINR(vaultSummary.inwardTotalAmount)}\n`;
+  text += `  • कुल नोट: ${vaultSummary.inwardTotalNotes} | कुल कैश: ${formatINR(vaultSummary.inwardTotalAmount)}\n`;
   text += `━━━━━━━━━━━━━━━━━━━━━\n`;
   text += `📤 *कुल निकासी (Cash Outward / Bank / Expense):*\n`;
-  text += `  • कुल निकासी नोट: ${vaultSummary.withdrawnTotalNotes} | कुल निकासी कैश: ₹${formatINR(vaultSummary.withdrawnTotalAmount)}\n`;
+  text += `  • कुल निकासी नोट: ${vaultSummary.withdrawnTotalNotes} | कुल निकासी कैश: ${formatINR(vaultSummary.withdrawnTotalAmount)}\n`;
   
   if (withdrawals.length > 0) {
     withdrawals.forEach((w, idx) => {
-      text += `    ${idx + 1}. ${w.recipientOrPurpose} (${w.dateTime}): ₹${formatINR(w.totalAmount)} (${w.totalNotes} नोट)\n`;
+      text += `    ${idx + 1}. ${w.recipientOrPurpose} (${w.dateTime}): ${formatINR(w.totalAmount)} (${w.totalNotes} नोट)\n`;
     });
   }
 
   text += `━━━━━━━━━━━━━━━━━━━━━\n`;
   text += `🏛️ *तिजोरी में शेष शुद्ध बैलेंस (Remaining Vault Balance):*\n`;
   text += `  • शेष शुद्ध नोट: ${vaultSummary.netRemainingNotes}\n`;
-  text += `  • शेष शुद्ध कैश: *₹${formatINR(vaultSummary.netRemainingCash)}*\n`;
+  text += `  • शेष शुद्ध कैश: *${formatINR(vaultSummary.netRemainingCash)}*\n`;
   text += `━━━━━━━━━━━━━━━━━━━━━\n`;
   text += `📊 *नोट अनुसार शेष विवरण:*\n`;
 
   vaultSummary.activeBreakdown.forEach((item) => {
-    text += `  • ₹${item.value} : कुल ${item.inwardCount} - निकासी ${item.withdrawnCount} = *शेष ${item.remainingCount} नोट* (₹${formatINR(item.remainingAmount)})\n`;
+    text += `  • ₹${item.value} : कुल ${item.inwardCount} - निकासी ${item.withdrawnCount} = *शेष ${item.remainingCount} नोट* (${formatINR(item.remainingAmount)})\n`;
   });
 
   text += `\n_Generated via Courier Payout Pro_`;

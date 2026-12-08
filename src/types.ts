@@ -52,6 +52,7 @@ export interface Rider {
   id: string;
   name: string;
   phone: string; // 10-digit WhatsApp number
+  upiId?: string; // Optional UPI ID for 1-click salary transfer (e.g. name@ybl)
   vehicleType?: string;
   joinedDate: string;
   active: boolean;
@@ -172,7 +173,12 @@ export interface SettlementRecord {
   advanceReason?: string;
   netTotal: number;
   paidAt: string;
-  status: 'PAID';
+  status: 'PAID' | 'CANCELLED';
+  bonusIncentiveAmount?: number;
+  paymentMode?: 'CASH' | 'UPI' | 'BANK';
+  paymentUtr?: string;
+  cancelledAt?: string;
+  cancelledBy?: string;
   createdBy?: string;
   createdByEmail?: string;
   workspaceId?: string;
