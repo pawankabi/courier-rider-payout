@@ -67,12 +67,19 @@ export const DailyEntryTab: React.FC<Props> = ({
   canAccessIncentives = true,
   canAccessFestivalGreetings = false,
 }) => {
-  // Read saved draft if present
+  // Read saved draft if present (ignore empty/stale drafts with no typed parcels or notes)
   const getInitialDraft = (): DraftData | null => {
     try {
       const raw = localStorage.getItem(DAILY_ENTRY_DRAFT_KEY);
       if (raw) {
-        return JSON.parse(raw) as DraftData;
+        const parsed = JSON.parse(raw) as DraftData;
+        const hasTypedParcels =
+          parsed.parcels !== undefined && parsed.parcels !== '' && Number(parsed.parcels) > 0;
+        const hasTypedNotes = typeof parsed.notes === 'string' && parsed.notes.trim().length > 0;
+        if (hasTypedParcels || hasTypedNotes) {
+          return parsed;
+        }
+        localStorage.removeItem(DAILY_ENTRY_DRAFT_KEY);
       }
     } catch (e) {
       console.warn('Could not read draft from localStorage', e);
@@ -143,8 +150,18 @@ export const DailyEntryTab: React.FC<Props> = ({
     }
   }, [activeRiders, selectedRiderId, initialDraft]);
 
-  // Auto-Save in-progress draft on EVERY keystroke or field change
+  // Auto-Save in-progress draft ONLY when the user has typed parcels or notes (never re-save an empty submitted form)
   useEffect(() => {
+    const hasTypedContent =
+      (parcels !== '' && Number(parcels) > 0) || notes.trim().length > 0;
+
+    if (!hasTypedContent) {
+      try {
+        localStorage.removeItem(DAILY_ENTRY_DRAFT_KEY);
+      } catch {}
+      return;
+    }
+
     const draft: DraftData = {
       selectedRiderId,
       date,
@@ -161,6 +178,10 @@ export const DailyEntryTab: React.FC<Props> = ({
   useEffect(() => {
     const saveCurrentDraft = () => {
       try {
+        const hasTypedContent =
+          (parcels !== '' && Number(parcels) > 0) || notes.trim().length > 0;
+        if (!hasTypedContent) return;
+
         const draft: DraftData = {
           selectedRiderId,
           date,
@@ -223,10 +244,10 @@ export const DailyEntryTab: React.FC<Props> = ({
     [existingSameDayEntries]
   );
 
-  // Reset duplicate guard whenever rider or date changes
+  // Reset duplicate guard whenever rider, date, or parcels changes
   useEffect(() => {
     setShowDuplicateGuard(false);
-  }, [selectedRiderId, date]);
+  }, [selectedRiderId, date, parcels]);
 
   // Instant 1-Tap SMS / WhatsApp popup state on save
   const [instantShareData, setInstantShareData] = useState<{
@@ -735,22 +756,7 @@ export const DailyEntryTab: React.FC<Props> = ({
               </div>
             </div>
 
-            {/* Proactive Duplicate Same-Day Info Notice */}
-            {existingSameDayEntries.length > 0 && !showDuplicateGuard && (
-              <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-500/40 text-xs text-amber-200 flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                <div>
-                  <span className="font-bold text-amber-300">सूचना: इस तारीख की एंट्री पहले से दर्ज है</span>
-                  <p className="text-[11px] text-amber-100/90 mt-0.5">
-                    {selectedRider?.name || 'इस राइडर'} के लिए <strong>{formatDateDisplay(date)}</strong> को पहले से{' '}
-                    <strong>{existingSameDayEntries.length}</strong> एंट्री ({existingSameDayParcels} पैकेट •{' '}
-                    {formatINR(existingSameDayEarnings)}) दर्ज हैं। यदि आप गलती से दोबारा एंट्री नहीं कर रहे हैं तो आगे बढ़ें।
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {/* Explicit Duplicate Confirmation Guard Card */}
+            {/* Explicit Duplicate Confirmation Guard Card (only shown when user attempts to submit a duplicate entry) */}
             {showDuplicateGuard && existingSameDayEntries.length > 0 && (
               <div className="p-4 rounded-2xl bg-amber-950/80 border-2 border-amber-400/70 text-xs text-amber-100 space-y-3 shadow-lg animate-in fade-in">
                 <div className="flex items-start gap-2.5">

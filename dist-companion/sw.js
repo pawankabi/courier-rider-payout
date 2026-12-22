@@ -95,8 +95,11 @@ define(['./workbox-0f6cd090'], (function (workbox) { 'use strict';
     "url": "pwa-512x512.png",
     "revision": "6f90c8b47b7b5089dfffc7737da86e62"
   }, {
+    "url": "pwa-192x192.png",
+    "revision": "3d08a186e9382e72f14f687e9063948e"
+  }, {
     "url": "index.html",
-    "revision": "ad6b335edf4aa8c633139bca50fbf509"
+    "revision": "7f7bd51a025dd97409b5419e6e70d266"
   }, {
     "url": "icon.svg",
     "revision": "71ec083ef2733f3feaf10cff3875f9ce"
@@ -116,16 +119,16 @@ define(['./workbox-0f6cd090'], (function (workbox) { 'use strict';
     "url": "wasm/pdf-unlock-worker.js",
     "revision": "682da51cc8ccedc5246d12b8b1a7b24b"
   }, {
-    "url": "assets/web-Ch0Jb0Tf.js",
+    "url": "assets/web-JzJqh0oB.js",
     "revision": null
   }, {
-    "url": "assets/web-CPrJOBvn.js",
+    "url": "assets/web-D21W7sRm.js",
     "revision": null
   }, {
-    "url": "assets/web-BBluge0J.js",
+    "url": "assets/web-C4hD-eJB.js",
     "revision": null
   }, {
-    "url": "assets/web-B2088dw0.js",
+    "url": "assets/web-BFDttnOa.js",
     "revision": null
   }, {
     "url": "assets/vendor-react-jrF7e2F0.js",
@@ -140,19 +143,19 @@ define(['./workbox-0f6cd090'], (function (workbox) { 'use strict';
     "url": "assets/purify.es-DedTAGkB.js",
     "revision": null
   }, {
-    "url": "assets/native-CO6jfHjL.js",
+    "url": "assets/native-CA58h6hX.js",
     "revision": null
   }, {
     "url": "assets/index.es-CsLtj_j5.js",
     "revision": null
   }, {
-    "url": "assets/index-Gf_R4qNk.css",
+    "url": "assets/index-D_I3rKcv.js",
     "revision": null
   }, {
-    "url": "assets/index-BQe6PQWh.js",
+    "url": "assets/index-BBLCPv2i.css",
     "revision": null
   }, {
-    "url": "assets/base-ggv4Ey3X.js",
+    "url": "assets/base-Bo50rK_2.js",
     "revision": null
   }, {
     "url": "admin-logo.svg",
@@ -163,6 +166,9 @@ define(['./workbox-0f6cd090'], (function (workbox) { 'use strict';
   }, {
     "url": "icon.svg",
     "revision": "71ec083ef2733f3feaf10cff3875f9ce"
+  }, {
+    "url": "pwa-192x192.png",
+    "revision": "3d08a186e9382e72f14f687e9063948e"
   }, {
     "url": "pwa-512x512.png",
     "revision": "6f90c8b47b7b5089dfffc7737da86e62"

@@ -175,8 +175,14 @@ export const DownloadedPdfOverlay: React.FC = () => {
 
       {/* Fallback Viewer ONLY when on Web or if Android device has zero PDF apps installed */}
       {viewerOpen && (
-        <div className="fixed inset-0 z-[10060] bg-slate-950/95 flex flex-col text-white print:hidden">
-          <div className="flex items-center justify-between gap-2 px-3 sm:px-4 py-3 bg-slate-900 border-b border-slate-800 shrink-0">
+        <div
+          className="pdf-viewer-overlay fixed inset-0 z-[10060] bg-slate-950/95 flex flex-col text-white print:hidden"
+          style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+        >
+          <div
+            className="flex items-center justify-between gap-2 px-3 sm:px-4 pb-3 bg-slate-900 border-b border-slate-800 shrink-0"
+            style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top, 0.75rem))' }}
+          >
             <div className="min-w-0 flex-1">
               <h3 className="text-xs sm:text-sm font-black text-white truncate">
                 {pdfInfo.filename}

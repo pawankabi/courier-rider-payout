@@ -22,6 +22,27 @@ service cloud.firestore {
       );
     }
 
+    function isNotSoftDeleting(data) {
+      return data.get('isDeleted', false) != true &&
+        data.get('status', '') != 'DELETED' &&
+        data.get('status', '') != 'RESET_ARCHIVED';
+    }
+
+    function isNonDestructiveRiderUpdate() {
+      return request.resource != null &&
+        isNotSoftDeleting(request.resource.data) &&
+        (resource == null || isNotSoftDeleting(resource.data));
+    }
+
+    function doesNotShrinkLedgerArrays() {
+      return request.resource != null && (
+        resource == null || (
+          request.resource.data.get('advances', []).size() >= resource.data.get('advances', []).size() &&
+          request.resource.data.get('incentives', []).size() >= resource.data.get('incentives', []).size()
+        )
+      );
+    }
+
     // Master Admin pawankabiseraikella@gmail.com has full read and write access to all documents across the database
     match /{document=**} {
       allow read, write: if isSuperAdmin();
@@ -70,10 +91,14 @@ service cloud.firestore {
 
       match /riders/{riderId} {
         allow read: if true; // Public read for ledger statement verification
-        allow create, update: if request.auth != null || (
-          request.resource != null &&
-          (request.resource.data.get('workspaceId', '') == userId || request.resource.data.get('userId', '') == userId)
-        );
+        allow create, update: if isSuperAdmin() ||
+          (request.auth != null && request.auth.uid == userId) ||
+          (
+            request.auth == null &&
+            isNonDestructiveRiderUpdate() &&
+            doesNotShrinkLedgerArrays() &&
+            (request.resource.data.get('workspaceId', '') == userId || request.resource.data.get('userId', '') == userId)
+          );
         allow delete: if request.auth != null && (request.auth.uid == userId || isSuperAdmin());
       }
 
@@ -89,19 +114,25 @@ service cloud.firestore {
 
       match /advances/{advanceId} {
         allow read: if true; // Public read for rider advance ledger verification
-        allow create, update: if request.auth != null || (
-          request.resource != null &&
-          (request.resource.data.get('workspaceId', '') == userId || request.resource.data.get('userId', '') == userId)
-        );
+        allow create, update: if isSuperAdmin() ||
+          (request.auth != null && request.auth.uid == userId) ||
+          (
+            request.auth == null &&
+            isNonDestructiveRiderUpdate() &&
+            (request.resource.data.get('workspaceId', '') == userId || request.resource.data.get('userId', '') == userId)
+          );
         allow delete: if request.auth != null && (request.auth.uid == userId || isSuperAdmin());
       }
 
       match /incentives/{incentiveId} {
         allow read: if true; // Public read for rider incentive ledger verification
-        allow create, update: if request.auth != null || (
-          request.resource != null &&
-          (request.resource.data.get('workspaceId', '') == userId || request.resource.data.get('userId', '') == userId)
-        );
+        allow create, update: if isSuperAdmin() ||
+          (request.auth != null && request.auth.uid == userId) ||
+          (
+            request.auth == null &&
+            isNonDestructiveRiderUpdate() &&
+            (request.resource.data.get('workspaceId', '') == userId || request.resource.data.get('userId', '') == userId)
+          );
         allow delete: if request.auth != null && (request.auth.uid == userId || isSuperAdmin());
       }
 
@@ -117,13 +148,26 @@ service cloud.firestore {
 
     // Primary database collections for riders, deliveries, settlements, and auto-backups
     match /riders/{riderId} {
-      allow read, create, update: if true; // Public read & sync for rider profile & advances
+      allow read: if true; // Public read for ledger statement verification
+      allow create: if isSuperAdmin() ||
+        (request.auth != null && isOwnerDoc(request.resource.data)) ||
+        (request.auth == null && isNotSoftDeleting(request.resource.data));
+      allow update: if isSuperAdmin() ||
+        (request.auth != null && (resource == null || isOwnerDoc(resource.data))) ||
+        (request.auth == null && isNonDestructiveRiderUpdate() && doesNotShrinkLedgerArrays());
       allow delete: if isSuperAdmin() || (request.auth != null && (resource == null || isOwnerDoc(resource.data)));
     }
 
     // Public read-only statements/ledgers accessible without login
     match /public_statements/{statementId} {
-      allow read, create, update: if true;
+      allow read: if true;
+      allow create: if true;
+      allow update: if isSuperAdmin() ||
+        request.auth != null ||
+        (
+          doesNotShrinkLedgerArrays() &&
+          request.resource.data.get('salaries', []).size() >= resource.data.get('salaries', []).size()
+        );
       allow delete: if request.auth != null && (isSuperAdmin() || resource == null || isOwnerDoc(resource.data));
     }
 
@@ -211,22 +255,38 @@ service cloud.firestore {
     }
 
     match /deliveries/{deliveryId} {
-      allow read, create, update: if true; // Public read & sync for rider delivery logs
+      allow read: if true; // Public read for rider delivery verification
+      allow create: if isSuperAdmin() || (request.auth != null && isOwnerDoc(request.resource.data));
+      allow update: if isSuperAdmin() || (request.auth != null && (resource == null || isOwnerDoc(resource.data)));
       allow delete: if isSuperAdmin() || (request.auth != null && (resource == null || isOwnerDoc(resource.data)));
     }
 
     match /settlements/{settlementId} {
-      allow read, create, update: if true; // Public read & sync for rider payout settlements
+      allow read: if true; // Public read for rider payout settlement verification
+      allow create: if isSuperAdmin() || (request.auth != null && isOwnerDoc(request.resource.data));
+      allow update: if isSuperAdmin() || (request.auth != null && (resource == null || isOwnerDoc(resource.data)));
       allow delete: if false; // Settlement audit trail cannot be hard deleted
     }
 
     match /advances/{advanceId} {
-      allow read, create, update: if true; // Public read & sync for rider advance logs
+      allow read: if true; // Public read for rider advance verification
+      allow create: if isSuperAdmin() ||
+        (request.auth != null && isOwnerDoc(request.resource.data)) ||
+        (request.auth == null && isNotSoftDeleting(request.resource.data));
+      allow update: if isSuperAdmin() ||
+        (request.auth != null && (resource == null || isOwnerDoc(resource.data))) ||
+        (request.auth == null && isNonDestructiveRiderUpdate());
       allow delete: if isSuperAdmin() || (request.auth != null && (resource == null || isOwnerDoc(resource.data)));
     }
 
     match /incentives/{incentiveId} {
-      allow read, create, update: if true; // Public read & sync for rider incentive logs
+      allow read: if true; // Public read for rider incentive verification
+      allow create: if isSuperAdmin() ||
+        (request.auth != null && isOwnerDoc(request.resource.data)) ||
+        (request.auth == null && isNotSoftDeleting(request.resource.data));
+      allow update: if isSuperAdmin() ||
+        (request.auth != null && (resource == null || isOwnerDoc(resource.data))) ||
+        (request.auth == null && isNonDestructiveRiderUpdate());
       allow delete: if isSuperAdmin() || (request.auth != null && (resource == null || isOwnerDoc(resource.data)));
     }
 

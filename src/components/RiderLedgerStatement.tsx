@@ -36,9 +36,9 @@ export interface RiderLedgerStatementProps {
   onBackToApp?: () => void;
   userId?: string;
   isAdmin?: boolean;
-  onDeleteAdvance?: (advId: string) => Promise<void>;
+  onDeleteAdvance?: (advId: string) => Promise<boolean | void>;
   onEditAdvance?: (advId: string, updated: { amount: number; reason: string; date: string }) => Promise<void>;
-  onDeleteIncentive?: (incId: string) => Promise<void>;
+  onDeleteIncentive?: (incId: string) => Promise<boolean | void>;
   onEditIncentive?: (incId: string, updated: { amount: number; reason: string; date: string }) => Promise<void>;
   onResetAccount?: () => Promise<void>;
   onRecoverLedger?: () => Promise<void>;
@@ -398,35 +398,48 @@ export const RiderLedgerStatement: React.FC<RiderLedgerStatementProps> = ({
     setActionInProgress(row.id);
 
     try {
+      let confirmed = false;
       if (row.type === 'advance' && onDeleteAdvance) {
-        await onDeleteAdvance(row.originalId);
-        showToast('एडवांस सफलतापूर्वक हटा दिया गया');
+        const res = await onDeleteAdvance(row.originalId);
+        confirmed = res !== false;
+        if (confirmed) {
+          showToast('एडवांस रीसायकल बिन में सुरक्षित हटाया गया');
+        }
       } else if (row.type === 'incentive' && onDeleteIncentive) {
-        await onDeleteIncentive(row.originalId);
-        showToast('इंसेंटिव सफलतापूर्वक हटा दिया गया');
+        const res = await onDeleteIncentive(row.originalId);
+        confirmed = res !== false;
+        if (confirmed) {
+          showToast('इंसेंटिव रीसायकल बिन में सुरक्षित हटाया गया');
+        }
       }
 
-      setStatement((prev) => {
-        if (!prev) return null;
-        if (row.type === 'advance') {
-          const nowIso = new Date().toISOString();
-          return {
-            ...prev,
-            advances: (prev.advances || []).map((a) =>
-              a.id === row.originalId || `adv-${a.id}` === row.id
-                ? { ...a, isDeleted: true, deletedAt: nowIso, status: 'DELETED' }
-                : a
-            ),
-          };
-        }
-        if (row.type === 'incentive') {
-          return {
-            ...prev,
-            incentives: (prev.incentives || []).filter((i) => i.id !== row.originalId && `inc-${i.id}` !== row.id),
-          };
-        }
-        return prev;
-      });
+      if (confirmed) {
+        const nowIso = new Date().toISOString();
+        setStatement((prev) => {
+          if (!prev) return null;
+          if (row.type === 'advance') {
+            return {
+              ...prev,
+              advances: (prev.advances || []).map((a) =>
+                a.id === row.originalId || `adv-${a.id}` === row.id
+                  ? { ...a, isDeleted: true, deletedAt: nowIso, status: 'DELETED' }
+                  : a
+              ),
+            };
+          }
+          if (row.type === 'incentive') {
+            return {
+              ...prev,
+              incentives: (prev.incentives || []).map((i) =>
+                i.id === row.originalId || `inc-${i.id}` === row.id
+                  ? { ...i, isDeleted: true, deletedAt: nowIso, status: 'DELETED' }
+                  : i
+              ),
+            };
+          }
+          return prev;
+        });
+      }
       setDeletingRow(null);
     } catch (err: any) {
       showToast(`हटाने में त्रुटि: ${err.message || 'अज्ञात समस्या'}`);
@@ -640,8 +653,11 @@ export const RiderLedgerStatement: React.FC<RiderLedgerStatementProps> = ({
         </div>
       )}
 
-      {/* 1. TOP STICKY APPLICATION BAR (Hidden in Print) */}
-      <header className="sticky top-0 z-40 bg-slate-900 text-white border-b border-slate-800 px-3 sm:px-4 py-2.5 print:hidden shadow-md">
+      {/* 1. TOP STICKY APPLICATION BAR (Hidden in Print, safe-area aware for Android status bar) */}
+      <header
+        className="sticky top-0 z-40 bg-slate-900 text-white border-b border-slate-800 px-3 sm:px-4 pb-2.5 print:hidden shadow-md"
+        style={{ paddingTop: 'max(0.625rem, env(safe-area-inset-top, 0.625rem))' }}
+      >
         <div className="max-w-5xl mx-auto flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           {/* Top Row / Left Side: Prominent Exit/Back Button & Rider Title */}
           <div className="flex items-center gap-2.5 min-w-0 w-full sm:w-auto">
@@ -823,7 +839,7 @@ export const RiderLedgerStatement: React.FC<RiderLedgerStatementProps> = ({
             <div className="overflow-x-auto print:overflow-visible">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="border-b border-slate-200 bg-slate-100 text-slate-700 font-bold sticky top-0 print:static print:bg-slate-200 print:text-black print:border-slate-400">
+                  <tr className="border-b border-slate-200 bg-slate-100 text-slate-700 font-bold sticky top-0 z-10 shadow-xs print:static print:bg-slate-200 print:text-black print:border-slate-400">
                     {/* Column 1: तारीख व विवरण (Date & Details) */}
                     <th className="py-3 px-3 sm:px-4 min-w-[260px]">
                       तारीख व विवरण (Date & Details)

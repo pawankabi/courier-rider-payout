@@ -332,7 +332,7 @@ export const AdminToolsDrawer: React.FC<Props> = ({
                   सुरक्षा कवच स्थिति
                 </div>
                 <div className="text-[10px] text-slate-400 truncate">
-                  100% ऑटो-सुरक्षा सक्रिय • 2-मिनट ऑटो-ऑडिट
+                  ऑन-डिमांड सुरक्षा ऑडिट • मैन्युअल जांच
                 </div>
               </div>
             </div>

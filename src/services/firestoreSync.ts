@@ -1780,6 +1780,7 @@ interface DeletedTombstones {
   entryIds: string[];
   riderIds: string[];
   advanceIds: string[];
+  incentiveIds: string[];
 }
 
 function getTombstonesStorageKey(userId: string): string {
@@ -1795,10 +1796,11 @@ export function getLocalDeletedTombstones(userId: string): DeletedTombstones {
         entryIds: Array.isArray(parsed?.entryIds) ? parsed.entryIds : [],
         riderIds: Array.isArray(parsed?.riderIds) ? parsed.riderIds : [],
         advanceIds: Array.isArray(parsed?.advanceIds) ? parsed.advanceIds : [],
+        incentiveIds: Array.isArray(parsed?.incentiveIds) ? parsed.incentiveIds : [],
       };
     }
   } catch {}
-  return { entryIds: [], riderIds: [], advanceIds: [] };
+  return { entryIds: [], riderIds: [], advanceIds: [], incentiveIds: [] };
 }
 
 function mergeLocalDeletedTombstones(
@@ -1810,6 +1812,7 @@ function mergeLocalDeletedTombstones(
     entryIds: Array.from(new Set([...cur.entryIds, ...(additions.entryIds || [])])).slice(-2500),
     riderIds: Array.from(new Set([...cur.riderIds, ...(additions.riderIds || [])])).slice(-1000),
     advanceIds: Array.from(new Set([...cur.advanceIds, ...(additions.advanceIds || [])])).slice(-2500),
+    incentiveIds: Array.from(new Set([...cur.incentiveIds, ...(additions.incentiveIds || [])])).slice(-2500),
   };
   try {
     safeLocalStorageSet(getTombstonesStorageKey(userId), JSON.stringify(merged), userId);
@@ -1822,6 +1825,7 @@ function scrubTombstonesFromLocalCache(userId: string, tombstones: DeletedTombst
   const entrySet = new Set(tombstones.entryIds);
   const riderSet = new Set(tombstones.riderIds);
   const advSet = new Set(tombstones.advanceIds);
+  const incSet = new Set(tombstones.incentiveIds || []);
 
   if (entrySet.size > 0) {
     const entryKeys = [
@@ -1843,7 +1847,7 @@ function scrubTombstonesFromLocalCache(userId: string, tombstones: DeletedTombst
     });
   }
 
-  if (riderSet.size > 0 || advSet.size > 0) {
+  if (riderSet.size > 0 || advSet.size > 0 || incSet.size > 0) {
     const riderKeys = [
       `cp_cache_riders_${userId}`,
       `courier_riders_u_${userId}`,
@@ -1866,8 +1870,9 @@ function scrubTombstonesFromLocalCache(userId: string, tombstones: DeletedTombst
             return true;
           })
           .map((r: any) => {
-            if (advSet.size > 0 && Array.isArray(r.advances)) {
-              const keptAdvs = r.advances.filter((a: any) => {
+            let nextR = r;
+            if (advSet.size > 0 && Array.isArray(nextR.advances)) {
+              const keptAdvs = nextR.advances.filter((a: any) => {
                 if (!a) return false;
                 const cleanA = String(a.id || '').replace(/^adv-/, '');
                 if (advSet.has(a.id) || advSet.has(cleanA)) {
@@ -1876,11 +1881,25 @@ function scrubTombstonesFromLocalCache(userId: string, tombstones: DeletedTombst
                 }
                 return true;
               });
-              if (keptAdvs.length !== r.advances.length) {
-                return { ...r, advances: keptAdvs };
+              if (keptAdvs.length !== nextR.advances.length) {
+                nextR = { ...nextR, advances: keptAdvs };
               }
             }
-            return r;
+            if (incSet.size > 0 && Array.isArray(nextR.incentives)) {
+              const keptIncs = nextR.incentives.filter((inc: any) => {
+                if (!inc) return false;
+                const cleanI = String(inc.id || '').replace(/^inc-/, '');
+                if (incSet.has(inc.id) || incSet.has(cleanI)) {
+                  changed = true;
+                  return false;
+                }
+                return true;
+              });
+              if (keptIncs.length !== nextR.incentives.length) {
+                nextR = { ...nextR, incentives: keptIncs };
+              }
+            }
+            return nextR;
           });
         if (changed) {
           safeLocalStorageSet(k, JSON.stringify(filtered), userId);
@@ -1901,6 +1920,7 @@ export async function fetchMergedDeletedTombstones(userId: string): Promise<Dele
         entryIds: Array.isArray(data.entryIds) ? data.entryIds : [],
         riderIds: Array.isArray(data.riderIds) ? data.riderIds : [],
         advanceIds: Array.isArray(data.advanceIds) ? data.advanceIds : [],
+        incentiveIds: Array.isArray(data.incentiveIds) ? data.incentiveIds : [],
       });
     }
   } catch (err) {
@@ -1927,6 +1947,9 @@ export async function recordDeletedTombstones(
   }
   if (additions.advanceIds && additions.advanceIds.length > 0) {
     payload.advanceIds = arrayUnion(...additions.advanceIds);
+  }
+  if (additions.incentiveIds && additions.incentiveIds.length > 0) {
+    payload.incentiveIds = arrayUnion(...additions.incentiveIds);
   }
   await setDoc(docRef, payload, { merge: true });
 }
@@ -1961,6 +1984,7 @@ export function subscribeToUserData(
   const tombstonedEntries = new Set<string>(initialTombstones.entryIds);
   const tombstonedRiders = new Set<string>(initialTombstones.riderIds);
   const tombstonedAdvances = new Set<string>(initialTombstones.advanceIds);
+  const tombstonedIncentives = new Set<string>(initialTombstones.incentiveIds || []);
 
   // Server-Confirmed Atomic Hydration Barrier:
   // Stale Firestore IndexedDB snapshots (`snapshot.metadata.fromCache === true`) MUST NOT unlock
@@ -2019,8 +2043,24 @@ export function subscribeToUserData(
         if (matchesId || matchesPhone) {
           const key = adv.id || `${adv.date}_${adv.amount}_${adv.reason}`;
           const prev = advByKey.get(key);
-          // Workspace subcollection soft-delete or latest edit overrides embedded rider snapshot
-          advByKey.set(key, prev ? { ...prev, ...adv } : adv);
+          const prevDeleted = Boolean(
+            prev && (prev.isDeleted === true || (prev as any).status === 'DELETED' || (prev as any).status === 'RESET_ARCHIVED')
+          );
+          const nextDeleted = Boolean(
+            adv.isDeleted === true || (adv as any).status === 'DELETED' || (adv as any).status === 'RESET_ARCHIVED'
+          );
+          const nextRestoredNewer =
+            prevDeleted &&
+            !nextDeleted &&
+            Boolean((adv as any).restoredAt) &&
+            new Date((adv as any).restoredAt).getTime() > new Date(prev?.deletedAt || 0).getTime();
+          // Preserve soft-delete status unless an explicit restore happened after deletion
+          advByKey.set(
+            key,
+            prev
+              ? (prevDeleted && !nextDeleted && !nextRestoredNewer ? { ...adv, ...prev } : { ...prev, ...adv })
+              : adv
+          );
         }
       });
       const dedupedAdvances = Array.from(advByKey.values());
@@ -2029,18 +2069,38 @@ export function subscribeToUserData(
       const incByKey = new Map<string, RiderIncentiveEntry>();
       (r.incentives || []).forEach((inc) => {
         if (!inc) return;
+        const cleanId = String(inc.id || '').replace(/^inc-/, '');
+        if (tombstonedIncentives.has(inc.id) || tombstonedIncentives.has(cleanId)) return;
         const key = inc.id || `${inc.date}_${inc.amount}_${inc.reason}`;
         incByKey.set(key, inc);
       });
       allWorkspaceIncentives.forEach((inc) => {
         if (!inc) return;
+        const cleanId = String(inc.id || '').replace(/^inc-/, '');
+        if (tombstonedIncentives.has(inc.id) || tombstonedIncentives.has(cleanId)) return;
         const matchesId = String(inc.riderId || '').trim() === String(r.id).trim();
         const cleanIncPhone = String((inc as any).riderPhone || '').replace(/\D/g, '').slice(-10);
         const matchesPhone = Boolean(cleanIncPhone && cleanRiderPhone && cleanIncPhone === cleanRiderPhone);
         if (matchesId || matchesPhone) {
           const key = inc.id || `${inc.date}_${inc.amount}_${inc.reason}`;
           const prev = incByKey.get(key);
-          incByKey.set(key, prev ? { ...prev, ...inc } : inc);
+          const prevDeleted = Boolean(
+            prev && (prev.isDeleted === true || (prev as any).status === 'DELETED' || (prev as any).status === 'RESET_ARCHIVED')
+          );
+          const nextDeleted = Boolean(
+            inc.isDeleted === true || (inc as any).status === 'DELETED' || (inc as any).status === 'RESET_ARCHIVED'
+          );
+          const nextRestoredNewer =
+            prevDeleted &&
+            !nextDeleted &&
+            Boolean((inc as any).restoredAt) &&
+            new Date((inc as any).restoredAt).getTime() > new Date(prev?.deletedAt || 0).getTime();
+          incByKey.set(
+            key,
+            prev
+              ? (prevDeleted && !nextDeleted && !nextRestoredNewer ? { ...inc, ...prev } : { ...prev, ...inc })
+              : inc
+          );
         }
       });
       const dedupedIncentives = Array.from(incByKey.values());
@@ -2375,6 +2435,7 @@ export function subscribeToUserData(
       const entryIds = Array.isArray(data.entryIds) ? data.entryIds : [];
       const riderIds = Array.isArray(data.riderIds) ? data.riderIds : [];
       const advanceIds = Array.isArray(data.advanceIds) ? data.advanceIds : [];
+      const incentiveIds = Array.isArray(data.incentiveIds) ? data.incentiveIds : [];
       let changed = false;
       entryIds.forEach((id: string) => {
         if (id && !tombstonedEntries.has(id)) {
@@ -2397,8 +2458,15 @@ export function subscribeToUserData(
           changed = true;
         }
       });
+      incentiveIds.forEach((id: string) => {
+        if (id && !tombstonedIncentives.has(id)) {
+          tombstonedIncentives.add(id);
+          incentivesMap.delete(id);
+          changed = true;
+        }
+      });
       if (changed) {
-        const syncedTombstones = mergeLocalDeletedTombstones(userId, { entryIds, riderIds, advanceIds });
+        const syncedTombstones = mergeLocalDeletedTombstones(userId, { entryIds, riderIds, advanceIds, incentiveIds });
         scrubTombstonesFromLocalCache(userId, syncedTombstones);
         if (serverBatchSynced) {
           notifyRiders();
@@ -3085,19 +3153,27 @@ export async function syncPublicRiderStatement(
     (rider.incentives || []).forEach((i) => {
       if (i && !isNotDeleted(i) && i.id) {
         deletedIncIds.add(String(i.id).trim());
+        deletedIncIds.add(String(i.id).replace(/^inc-/, '').trim());
       }
     });
+    if (knownOwnerId && knownOwnerId !== 'guest') {
+      const localTombs = getLocalDeletedTombstones(knownOwnerId);
+      (localTombs.incentiveIds || []).forEach((id) => deletedIncIds.add(id));
+    }
     const incMap = new Map<string, RiderIncentiveEntry>();
     if (!options?.isAccountReset && existingDocData && Array.isArray(existingDocData.incentives)) {
       existingDocData.incentives.forEach((i) => {
         if (!i || !isNotDeleted(i) || (Number(i.amount) || 0) <= 0) return;
-        if (i.id && deletedIncIds.has(String(i.id).trim())) return;
+        const cleanI = String(i.id || '').replace(/^inc-/, '').trim();
+        if (i.id && (deletedIncIds.has(String(i.id).trim()) || deletedIncIds.has(cleanI))) return;
         const key = String(i.id || `${i.date}_${i.amount}_${i.reason}`).trim();
         incMap.set(key, i);
       });
     }
     (rider.incentives || []).forEach((i) => {
       if (!i || !isNotDeleted(i) || (Number(i.amount) || 0) <= 0) return;
+      const cleanI = String(i.id || '').replace(/^inc-/, '').trim();
+      if (i.id && (deletedIncIds.has(String(i.id).trim()) || deletedIncIds.has(cleanI))) return;
       const key = String(i.id || `${i.date}_${i.amount}_${i.reason}`).trim();
       const prev = incMap.get(key);
       incMap.set(key, prev ? { ...prev, ...i } : i);
@@ -3597,7 +3673,7 @@ export async function recoverRiderLedgerHistoryFromFirestore(
   const tombstones = await fetchMergedDeletedTombstones(userId).catch(() => getLocalDeletedTombstones(userId));
   const deadRiderIds = new Set<string>(tombstones.riderIds || []);
   const deadAdvIds = new Set<string>(tombstones.advanceIds || []);
-  const deadIncIds = new Set<string>();
+  const deadIncIds = new Set<string>(tombstones.incentiveIds || []);
   const deadEntryOrSettleIds = new Set<string>(tombstones.entryIds || []);
 
   const activeRiders = currentRiders.filter((r) => r && !r.isDeleted && !deadRiderIds.has(r.id));
@@ -4353,10 +4429,13 @@ export async function restoreAdvanceInFirestore(
 ): Promise<void> {
   if (!advanceId) return;
   const cleanId = advanceId.replace(/^adv-/, '');
+  const nowIso = new Date().toISOString();
   const restorePayload = {
     isDeleted: false,
     deletedAt: null,
     status: 'UNPAID',
+    restoredAt: nowIso,
+    updatedAt: nowIso,
   };
   try {
     await setDoc(doc(db, 'advances', cleanId), restorePayload, { merge: true });
@@ -4422,10 +4501,13 @@ export async function restoreIncentiveInFirestore(
 ): Promise<void> {
   if (!incentiveId) return;
   const cleanId = incentiveId.replace(/^inc-/, '');
+  const nowIso = new Date().toISOString();
   const restorePayload = {
     isDeleted: false,
     deletedAt: null,
     status: 'UNPAID',
+    restoredAt: nowIso,
+    updatedAt: nowIso,
   };
   try {
     await setDoc(doc(db, 'incentives', cleanId), restorePayload, { merge: true });
@@ -4752,6 +4834,39 @@ export async function permanentlyDeleteAdvanceFromFirestore(
 }
 
 /**
+ * Permanently delete a single trashed Incentive from Firestore subcollections and update Rider doc
+ */
+export async function permanentlyDeleteIncentiveFromFirestore(
+  userId: string,
+  updatedRider: Rider,
+  incentiveId: string,
+  userEmail?: string | null
+): Promise<void> {
+  if (!incentiveId) return;
+  const cleanId = incentiveId.replace(/^inc-/, '');
+  await recordDeletedTombstones(userId, { incentiveIds: [incentiveId, cleanId] });
+
+  const mirrorOps: Promise<any>[] = [
+    deleteDoc(doc(db, 'incentives', cleanId)).catch(() => {}),
+    syncPublicRiderStatement(updatedRider, updatedRider.advances || []).catch(() => {}),
+  ];
+  if (cleanId !== incentiveId) {
+    mirrorOps.push(deleteDoc(doc(db, 'incentives', incentiveId)).catch(() => {}));
+  }
+  if (userId && userId !== 'guest') {
+    const wsDeletes: Promise<any>[] = [
+      deleteDoc(doc(db, 'workspaces', userId, 'incentives', cleanId)),
+    ];
+    if (cleanId !== incentiveId) {
+      wsDeletes.push(deleteDoc(doc(db, 'workspaces', userId, 'incentives', incentiveId)));
+    }
+    wsDeletes.push(saveRiderToFirestore(userId, updatedRider, userEmail));
+    await Promise.all(wsDeletes);
+  }
+  await Promise.all(mirrorOps);
+}
+
+/**
  * Empty All / Auto-Purge expired trash records from Firestore cleanly in chunks
  * Records tombstones first so Web/other devices immediately drop and never re-upload deleted data.
  */
@@ -4761,7 +4876,8 @@ export async function emptyAllTrashInFirestore(
   trashedRiderIds: string[],
   trashedAdvances: Array<{ advanceId: string }>,
   ridersWithPrunedAdvances: Rider[],
-  userEmail?: string | null
+  userEmail?: string | null,
+  trashedIncentives: Array<{ incentiveId: string }> = []
 ): Promise<void> {
   const allAdvIds: string[] = [];
   trashedAdvances.forEach(({ advanceId }) => {
@@ -4769,6 +4885,14 @@ export async function emptyAllTrashInFirestore(
     allAdvIds.push(advanceId);
     const clean = advanceId.replace(/^adv-/, '');
     if (clean !== advanceId) allAdvIds.push(clean);
+  });
+
+  const allIncIds: string[] = [];
+  trashedIncentives.forEach(({ incentiveId }) => {
+    if (!incentiveId) return;
+    allIncIds.push(incentiveId);
+    const clean = incentiveId.replace(/^inc-/, '');
+    if (clean !== incentiveId) allIncIds.push(clean);
   });
 
   // Fetch rider phones & names before deleting rider docs so COD staff PINs & sheets are purged cleanly too
@@ -4789,11 +4913,12 @@ export async function emptyAllTrashInFirestore(
     );
   }
 
-  if (trashedEntryIds.length > 0 || trashedRiderIds.length > 0 || allAdvIds.length > 0) {
+  if (trashedEntryIds.length > 0 || trashedRiderIds.length > 0 || allAdvIds.length > 0 || allIncIds.length > 0) {
     await recordDeletedTombstones(userId, {
       entryIds: trashedEntryIds,
       riderIds: trashedRiderIds,
       advanceIds: allAdvIds,
+      incentiveIds: allIncIds,
     });
   }
 
@@ -4827,6 +4952,20 @@ export async function emptyAllTrashInFirestore(
       primaryOps.push(() => deleteDoc(doc(db, 'workspaces', userId, 'advances', cleanId)));
       if (cleanId !== advanceId) {
         primaryOps.push(() => deleteDoc(doc(db, 'workspaces', userId, 'advances', advanceId)));
+      }
+    }
+  });
+
+  trashedIncentives.forEach(({ incentiveId }) => {
+    const cleanId = incentiveId.replace(/^inc-/, '');
+    mirrorOps.push(deleteDoc(doc(db, 'incentives', cleanId)).catch(() => {}));
+    if (cleanId !== incentiveId) {
+      mirrorOps.push(deleteDoc(doc(db, 'incentives', incentiveId)).catch(() => {}));
+    }
+    if (userId && userId !== 'guest') {
+      primaryOps.push(() => deleteDoc(doc(db, 'workspaces', userId, 'incentives', cleanId)));
+      if (cleanId !== incentiveId) {
+        primaryOps.push(() => deleteDoc(doc(db, 'workspaces', userId, 'incentives', incentiveId)));
       }
     }
   });

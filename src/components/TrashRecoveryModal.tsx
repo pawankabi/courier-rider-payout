@@ -10,6 +10,7 @@ import {
   AlertTriangle,
   Clock,
   RefreshCw,
+  Gift,
 } from 'lucide-react';
 import { Rider, DeliveryEntry } from '../types';
 import { formatINR, formatDateDisplay } from '../utils/formatters';
@@ -22,9 +23,11 @@ interface TrashRecoveryModalProps {
   onRestoreRider: (riderId: string) => void;
   onRestoreEntry: (entryId: string) => void;
   onRestoreAdvance?: (riderId: string, advanceId: string) => void;
+  onRestoreIncentive?: (riderId: string, incentiveId: string) => void;
   onPermanentDeleteEntry?: (entryId: string) => Promise<void> | void;
   onPermanentDeleteRider?: (riderId: string) => Promise<void> | void;
   onPermanentDeleteAdvance?: (riderId: string, advanceId: string) => Promise<void> | void;
+  onPermanentDeleteIncentive?: (riderId: string, incentiveId: string) => Promise<void> | void;
   onEmptyTrash?: () => Promise<void> | void;
 }
 
@@ -32,6 +35,7 @@ type ConfirmTarget =
   | { kind: 'entry'; id: string; label: string }
   | { kind: 'rider'; id: string; label: string }
   | { kind: 'advance'; riderId: string; advanceId: string; label: string }
+  | { kind: 'incentive'; riderId: string; incentiveId: string; label: string }
   | { kind: 'empty_all'; label: string };
 
 const TRASH_RETENTION_DAYS = 30;
@@ -54,12 +58,14 @@ export const TrashRecoveryModal: React.FC<TrashRecoveryModalProps> = ({
   onRestoreRider,
   onRestoreEntry,
   onRestoreAdvance,
+  onRestoreIncentive,
   onPermanentDeleteEntry,
   onPermanentDeleteRider,
   onPermanentDeleteAdvance,
+  onPermanentDeleteIncentive,
   onEmptyTrash,
 }) => {
-  const [activeTab, setActiveTab] = useState<'entries' | 'advances' | 'riders'>('entries');
+  const [activeTab, setActiveTab] = useState<'entries' | 'advances' | 'incentives' | 'riders'>('entries');
   const [restoredNotice, setRestoredNotice] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [confirmTarget, setConfirmTarget] = useState<ConfirmTarget | null>(null);
@@ -72,6 +78,7 @@ export const TrashRecoveryModal: React.FC<TrashRecoveryModalProps> = ({
 
   // Collect deleted advances across all riders
   const deletedAdvances: { riderId: string; riderName: string; adv: any }[] = [];
+  const deletedIncentives: { riderId: string; riderName: string; inc: any }[] = [];
   (riders || []).forEach((r) => {
     (r.advances || []).forEach((adv) => {
       if (adv.isDeleted || adv.status === 'DELETED' || adv.status === 'RESET_ARCHIVED') {
@@ -82,9 +89,19 @@ export const TrashRecoveryModal: React.FC<TrashRecoveryModalProps> = ({
         });
       }
     });
+    (r.incentives || []).forEach((inc) => {
+      if (inc.isDeleted || inc.status === 'DELETED' || inc.status === 'RESET_ARCHIVED') {
+        deletedIncentives.push({
+          riderId: r.id,
+          riderName: r.name,
+          inc,
+        });
+      }
+    });
   });
 
-  const totalDeletedCount = deletedEntries.length + deletedAdvances.length + deletedRiders.length;
+  const totalDeletedCount =
+    deletedEntries.length + deletedAdvances.length + deletedIncentives.length + deletedRiders.length;
 
   const showNotice = (msg: string) => {
     setRestoredNotice(msg);
@@ -108,6 +125,13 @@ export const TrashRecoveryModal: React.FC<TrashRecoveryModalProps> = ({
     }
   };
 
+  const handleRestoreIncentiveClick = (riderId: string, incId: string, amt: number) => {
+    if (onRestoreIncentive) {
+      onRestoreIncentive(riderId, incId);
+      showNotice(`इंसेंटिव राशि ${formatINR(amt)} सफलतापूर्वक बहाल हो गई!`);
+    }
+  };
+
   const handleConfirmPermanentDelete = async () => {
     if (!confirmTarget || isDeletingPermanent) return;
     setIsDeletingPermanent(true);
@@ -122,6 +146,9 @@ export const TrashRecoveryModal: React.FC<TrashRecoveryModalProps> = ({
       } else if (confirmTarget.kind === 'advance' && onPermanentDeleteAdvance) {
         await onPermanentDeleteAdvance(confirmTarget.riderId, confirmTarget.advanceId);
         showNotice(`एडवांस एंट्री स्थायी रूप से हटा दी गई।`);
+      } else if (confirmTarget.kind === 'incentive' && onPermanentDeleteIncentive) {
+        await onPermanentDeleteIncentive(confirmTarget.riderId, confirmTarget.incentiveId);
+        showNotice(`इंसेंटिव एंट्री स्थायी रूप से हटा दी गई।`);
       } else if (confirmTarget.kind === 'empty_all' && onEmptyTrash) {
         await onEmptyTrash();
         showNotice(`कचरा पेटी के सभी ${totalDeletedCount} रिकॉर्ड स्थायी रूप से साफ हो गए!`);
@@ -215,6 +242,18 @@ export const TrashRecoveryModal: React.FC<TrashRecoveryModalProps> = ({
           >
             <IndianRupee className="w-3.5 h-3.5" />
             <span>एडवांस ({deletedAdvances.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('incentives')}
+            className={`px-3.5 py-2.5 text-xs font-bold rounded-t-xl transition border-b-2 flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+              activeTab === 'incentives'
+                ? 'border-indigo-600 text-indigo-700 bg-white shadow-2xs'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <Gift className="w-3.5 h-3.5" />
+            <span>इंसेंटिव ({deletedIncentives.length})</span>
           </button>
           <button
             type="button"
@@ -370,6 +409,73 @@ export const TrashRecoveryModal: React.FC<TrashRecoveryModalProps> = ({
                               riderId,
                               advanceId: adv.id,
                               label: `${riderName} का एडवांस ${formatINR(adv.amount)}`,
+                            })
+                          }
+                          className="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 hover:border-rose-600 active:scale-95 font-bold text-xs flex items-center gap-1 transition cursor-pointer"
+                          title="स्थायी रूप से हटाएं (Storage बचाएं)"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>स्थायी हटाएं</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </>
+          )}
+
+          {activeTab === 'incentives' && (
+            <>
+              {deletedIncentives.length === 0 ? (
+                <div className="py-12 text-center text-slate-400">
+                  <Gift className="w-10 h-10 mx-auto text-slate-300 mb-2" />
+                  <p className="text-sm font-semibold">कोई भी हटाया गया इंसेंटिव रिकॉर्ड नहीं है।</p>
+                  <p className="text-xs text-slate-400 mt-1">सारे इंसेंटिव/बोनस सुरक्षित रूप से लेजर में हैं।</p>
+                </div>
+              ) : (
+                deletedIncentives.map(({ riderId, riderName, inc }) => (
+                  <div
+                    key={inc.id}
+                    className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 hover:border-slate-300 transition flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-bold text-slate-900 text-sm">{riderName}</span>
+                        <span className="text-xs font-bold text-emerald-700 font-mono">
+                          +{formatINR(inc.amount)}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
+                          {getRemainingDaysLabel(inc.deletedAt)}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 mt-0.5">कारण: {inc.reason || 'इंसेंटिव / बोनस'}</p>
+                      {inc.deletedAt && (
+                        <p className="text-[10px] text-slate-400 mt-0.5">
+                          हटाया गया: {new Date(inc.deletedAt).toLocaleDateString('hi-IN')}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {onRestoreIncentive && (
+                        <button
+                          type="button"
+                          onClick={() => handleRestoreIncentiveClick(riderId, inc.id, inc.amount)}
+                          className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-bold text-xs flex items-center gap-1 shadow-2xs transition cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>रीस्टोर</span>
+                        </button>
+                      )}
+                      {onPermanentDeleteIncentive && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfirmTarget({
+                              kind: 'incentive',
+                              riderId,
+                              incentiveId: inc.id,
+                              label: `${riderName} का इंसेंटिव ${formatINR(inc.amount)}`,
                             })
                           }
                           className="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 hover:border-rose-600 active:scale-95 font-bold text-xs flex items-center gap-1 transition cursor-pointer"

@@ -27,7 +27,7 @@ interface Props {
   riders: Rider[];
   settlements?: SettlementRecord[];
   onSaveAdvance: (updatedRider: Rider, newAdvance: RiderAdvanceEntry) => Promise<void>;
-  onDeleteAdvance?: (updatedRider: Rider, advanceId: string) => Promise<void>;
+  onDeleteAdvance?: (updatedRider: Rider, advanceId: string) => Promise<boolean | void>;
   onViewLedger?: (riderId: string) => void;
   hubName?: string;
   userId?: string;
@@ -590,8 +590,85 @@ export const AdvancesTab: React.FC<Props> = ({
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-slate-800">
-            <table className="w-full text-left border-collapse text-xs">
+          <>
+            {/* Mobile Card List (Edit/Delete always visible) */}
+            <div className="sm:hidden space-y-2.5">
+              {filteredAdvances.map(({ entry, rider }) => {
+                const isUnsettled = isUnsettledAdvance(entry, settlements, rider.id);
+                return (
+                  <div
+                    key={`m-adv-tab-${entry.id}`}
+                    className="p-3.5 rounded-xl bg-slate-950/75 border border-slate-800 space-y-2.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <div className="w-6 h-6 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center justify-center font-bold text-[10px] shrink-0">
+                            {rider.name.charAt(0).toUpperCase()}
+                          </div>
+                          <span className="font-bold text-white text-xs truncate">{rider.name}</span>
+                        </div>
+                        <div className="flex items-center gap-1.5 flex-wrap mt-1">
+                          <span className="text-[11px] font-mono text-slate-400">
+                            {formatDateDisplay(entry.date || entry.createdAt.slice(0, 10))}
+                          </span>
+                          {isUnsettled ? (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-bold">
+                              सक्रिय बकाया
+                            </span>
+                          ) : (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold">
+                              चुकता (Settled)
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-200 mt-1 break-words font-medium">
+                          {entry.reason || 'सामान्य एडवांस'}
+                        </p>
+                      </div>
+                      <div className="font-mono font-black text-rose-300 text-sm shrink-0">
+                        -{formatINR(entry.amount)}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800/80">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (onViewLedger) onViewLedger(rider.id);
+                          else openExternalLinkSafely(getRiderStatementUrl(rider.id));
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 text-amber-300 border border-slate-700 text-[11px] font-semibold cursor-pointer"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>लेजर</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleStartEdit(rider, entry)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 text-amber-300 border border-slate-700 text-[11px] font-semibold cursor-pointer"
+                      >
+                        <Pencil className="w-3 h-3" />
+                        <span>एडिट</span>
+                      </button>
+                      {onDeleteAdvance && (
+                        <button
+                          type="button"
+                          onClick={() => setDeletingAdvance({ rider, entry })}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-950/60 text-rose-300 border border-rose-800/60 text-[11px] font-semibold cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>डिलीट</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="hidden sm:block overflow-x-auto rounded-xl border border-slate-800">
+              <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-950 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800">
                   <th className="p-3 font-bold">दिनांक (Date)</th>
@@ -685,13 +762,14 @@ export const AdvancesTab: React.FC<Props> = ({
                 })}
               </tbody>
             </table>
-          </div>
+            </div>
+          </>
         )}
       </div>
 
       {/* Edit Advance Modal (Admin View) */}
       {editingAdvance && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-150">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-150">
           <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl p-5 sm:p-6 space-y-4 animate-in zoom-in-95 duration-200">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div className="flex items-center gap-2">
@@ -808,7 +886,7 @@ export const AdvancesTab: React.FC<Props> = ({
 
       {/* In-App Confirm Delete Advance Modal (WebView Safe) */}
       {deletingAdvance && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-150">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-150">
           <div className="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl p-5 space-y-4 animate-in zoom-in-95 duration-200">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-rose-500/20 text-rose-400 border border-rose-500/40 flex items-center justify-center shrink-0">

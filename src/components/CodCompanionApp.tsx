@@ -2482,7 +2482,7 @@ export function CodCompanionApp({ onBackToMainApp, initialPhone }: CodCompanionA
   // VIEW 2: AUTHENTICATED COMPANION MOBILE WEB APP (Clean White Theme)
   // =========================================================================
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans pb-16 selection:bg-emerald-500 selection:text-white w-full max-w-[100vw] overflow-x-hidden">
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans pb-[max(4.5rem,calc(env(safe-area-inset-bottom,0px)+3.5rem))] selection:bg-emerald-500 selection:text-white w-full max-w-[100vw] overflow-x-hidden">
       {/* Prominent Admin Dashboard Return Top Bar */}
       {onBackToMainApp && !isRiderFlavor && !isRider && (
         <div 
@@ -2619,7 +2619,10 @@ export function CodCompanionApp({ onBackToMainApp, initialPhone }: CodCompanionA
       )}
 
       {/* 1. STICKY TOP APP BAR (Crisp White with Indigo Header Accent) */}
-      <header className="sticky top-0 z-40 bg-white/95 border-b border-slate-200 backdrop-blur-md px-2.5 sm:px-6 py-2.5 sm:py-3 shadow-sm">
+      <header
+        className="sticky top-0 z-40 bg-white/95 border-b border-slate-200 backdrop-blur-md px-2.5 sm:px-6 pb-2.5 sm:pb-3 shadow-sm"
+        style={{ paddingTop: 'max(0.625rem, env(safe-area-inset-top, 0.625rem))' }}
+      >
         <div className="max-w-6xl mx-auto flex items-center justify-between gap-2">
           {/* Brand & Active User Info */}
           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
@@ -3512,6 +3515,10 @@ export function CodCompanionApp({ onBackToMainApp, initialPhone }: CodCompanionA
             )}
 
             <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+              <div className="sm:hidden px-3 py-1.5 bg-slate-50 border-b border-slate-200 text-[10px] font-semibold text-slate-500 flex items-center justify-between">
+                <span>सभी कॉलम देखने के लिए दाएं-बाएं स्लाइड करें</span>
+                <span className="font-mono text-emerald-700">←→</span>
+              </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs font-sans whitespace-nowrap">
                   <thead className="bg-slate-100 text-slate-700 text-[11px] uppercase tracking-wider font-bold border-b border-slate-200">
@@ -3768,8 +3775,8 @@ export function CodCompanionApp({ onBackToMainApp, initialPhone }: CodCompanionA
           MODAL 1: RIDER ROW EDIT MODAL (Clean White Theme)
       ===================================================================== */}
       {editingEntry && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in">
-          <div className="w-full sm:max-w-lg bg-white border border-slate-200 rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto space-y-4">
+        <div className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in">
+          <div className="w-full sm:max-w-lg bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-2xl max-h-[84dvh] overflow-y-auto space-y-4">
             {/* Modal Header */}
             <div className="flex items-center justify-between pb-3 border-b border-slate-200">
               <div className="flex items-center gap-2">
@@ -4253,8 +4260,8 @@ export function CodCompanionApp({ onBackToMainApp, initialPhone }: CodCompanionA
           MODAL 1.4: DYNAMIC UPI QR CODE SCANNER MODAL (Auto-filled ₹ Amount)
       ===================================================================== */}
       {upiQrModal && upiQrModal.isOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl border border-slate-200 text-center space-y-4">
+        <div className="fixed inset-0 z-[100] bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl border border-slate-200 text-center space-y-4 max-h-[84dvh] overflow-y-auto">
             <div className="flex items-center justify-between pb-2 border-b border-slate-100">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold">
@@ -4384,8 +4391,8 @@ export function CodCompanionApp({ onBackToMainApp, initialPhone }: CodCompanionA
         );
 
         return (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in">
-          <div className="w-full max-w-md bg-white border border-rose-200 rounded-2xl p-5 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in">
+          <div className="w-full max-w-md bg-white border border-rose-200 rounded-2xl p-5 shadow-2xl space-y-4 max-h-[84dvh] overflow-y-auto">
             <div className="flex items-center justify-between pb-2 border-b border-slate-200">
               <div className="flex items-center gap-2">
                 <AlertTriangle className="w-5 h-5 text-rose-600" />
@@ -4514,9 +4521,9 @@ export function CodCompanionApp({ onBackToMainApp, initialPhone }: CodCompanionA
 
       {/* In-App Confirm Day-End Lock Modal (Android WebView safe, zero window.confirm) */}
       {dayEndLockConfirmOpen && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in">
+        <div className="fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in">
           <div 
-            className="w-full max-w-sm bg-white rounded-2xl p-5 shadow-2xl space-y-4 border border-slate-200 animate-in zoom-in-95 text-slate-800"
+            className="w-full max-w-sm bg-white rounded-2xl p-5 shadow-2xl space-y-4 border border-slate-200 animate-in zoom-in-95 text-slate-800 max-h-[84dvh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center gap-3">

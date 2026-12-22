@@ -90,8 +90,8 @@ const adminAssetsDir = path.resolve('android', 'app', 'src', 'admin', 'assets', 
 const riderAssetsDir = path.resolve('android', 'app', 'src', 'rider', 'assets', 'public');
 const mainAssetsDir = path.resolve('android', 'app', 'src', 'main', 'assets', 'public');
 
-// A. Clean targets to prevent cross-flavor asset contamination
-[adminAssetsDir, riderAssetsDir, mainAssetsDir].forEach((dir) => {
+// A. Clean Admin/Main targets to prevent cross-flavor asset contamination
+[adminAssetsDir, mainAssetsDir].forEach((dir) => {
   try {
     if (fs.existsSync(dir)) {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -138,53 +138,54 @@ try {
 // C. Sync Rider Companion Flavor Assets
 console.log('📦 Isolating Rider assets into android/app/src/rider/assets/public...');
 try {
-  if (process.env.VITE_SKIP_COMPANION !== 'true') {
+  const skipCompanionBuild = process.env.VITE_SKIP_COMPANION === 'true';
+  if (!skipCompanionBuild) {
     if (fs.existsSync(companionDir)) {
       fs.rmSync(companionDir, { recursive: true, force: true });
     }
     console.log('   - Building Companion Rider Web Flavor (VITE_APP_TARGET=cod_companion)...');
-    try {
-      execSync('npx vite build --outDir dist-companion', {
-        stdio: 'inherit',
-        env: { ...process.env, VITE_APP_TARGET: 'cod_companion' }
-      });
-    } catch (err) {
-      console.warn('   - Companion build fallback: copying main dist as base');
-      fs.cpSync(distDir, companionDir, { recursive: true });
-    }
-  } else if (!fs.existsSync(companionDir)) {
-    fs.cpSync(distDir, companionDir, { recursive: true });
+    execSync('npx vite build --outDir dist-companion', {
+      stdio: 'inherit',
+      env: { ...process.env, VITE_APP_TARGET: 'cod_companion' }
+    });
   }
 
-  fs.mkdirSync(riderAssetsDir, { recursive: true });
-  fs.cpSync(companionDir, riderAssetsDir, { recursive: true });
-  fs.rmSync(path.join(riderAssetsDir, 'downloads'), { recursive: true, force: true });
-  fs.rmSync(path.join(riderAssetsDir, 'assets', 'aistudio'), { recursive: true, force: true });
-  fs.rmSync(path.join(riderAssetsDir, 'wasm'), { recursive: true, force: true });
-
-  const riderCapConfig = {
-    appId: 'com.courierpayout.rider',
-    appName: 'COD Entry (Rider)',
-    webDir: 'public',
-    server: {
-      androidScheme: 'https',
-      hostname: 'cod-entry-rider.firebaseapp.com',
-      cleartext: false,
-      allowNavigation: [
-        '*.firebaseapp.com',
-        '*.googleapis.com',
-        '*.razorpay.com'
-      ]
+  if (fs.existsSync(companionDir)) {
+    if (fs.existsSync(riderAssetsDir)) {
+      fs.rmSync(riderAssetsDir, { recursive: true, force: true });
     }
-  };
-  const riderAssetsParent = path.dirname(riderAssetsDir);
-  fs.writeFileSync(path.join(riderAssetsParent, 'capacitor.config.json'), JSON.stringify(riderCapConfig, null, 2));
+    fs.mkdirSync(riderAssetsDir, { recursive: true });
+    fs.cpSync(companionDir, riderAssetsDir, { recursive: true });
+    fs.rmSync(path.join(riderAssetsDir, 'downloads'), { recursive: true, force: true });
+    fs.rmSync(path.join(riderAssetsDir, 'assets', 'aistudio'), { recursive: true, force: true });
+    fs.rmSync(path.join(riderAssetsDir, 'wasm'), { recursive: true, force: true });
 
-  // Mirror capacitor plugins json if present
-  const pluginsJsonPath = path.resolve('android', 'app', 'src', 'main', 'assets', 'capacitor.plugins.json');
-  if (fs.existsSync(pluginsJsonPath)) {
-    fs.copyFileSync(pluginsJsonPath, path.join(path.dirname(adminAssetsDir), 'capacitor.plugins.json'));
-    fs.copyFileSync(pluginsJsonPath, path.join(riderAssetsParent, 'capacitor.plugins.json'));
+    const riderCapConfig = {
+      appId: 'com.courierpayout.rider',
+      appName: 'COD Entry (Rider)',
+      webDir: 'public',
+      server: {
+        androidScheme: 'https',
+        hostname: 'cod-entry-rider.firebaseapp.com',
+        cleartext: false,
+        allowNavigation: [
+          '*.firebaseapp.com',
+          '*.googleapis.com',
+          '*.razorpay.com'
+        ]
+      }
+    };
+    const riderAssetsParent = path.dirname(riderAssetsDir);
+    fs.writeFileSync(path.join(riderAssetsParent, 'capacitor.config.json'), JSON.stringify(riderCapConfig, null, 2));
+
+    // Mirror capacitor plugins json if present
+    const pluginsJsonPath = path.resolve('android', 'app', 'src', 'main', 'assets', 'capacitor.plugins.json');
+    if (fs.existsSync(pluginsJsonPath)) {
+      fs.copyFileSync(pluginsJsonPath, path.join(path.dirname(adminAssetsDir), 'capacitor.plugins.json'));
+      fs.copyFileSync(pluginsJsonPath, path.join(riderAssetsParent, 'capacitor.plugins.json'));
+    }
+  } else if (skipCompanionBuild) {
+    console.log('   - Skipped Rider companion rebuild (VITE_SKIP_COMPANION=true; run npm run sync:flavors for dual-flavor APK builds).');
   }
 } catch (err) {
   console.warn('Rider assets isolation notice:', err);

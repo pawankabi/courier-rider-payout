@@ -42,7 +42,7 @@ interface RiderAdvanceModalProps {
   hubSignature?: string;
   onClose: () => void;
   onSaveAdvance: (updatedRider: Rider, newAdvance: RiderAdvanceEntry) => Promise<void>;
-  onDeleteAdvance?: (updatedRider: Rider, advanceId: string) => Promise<void>;
+  onDeleteAdvance?: (updatedRider: Rider, advanceId: string) => Promise<boolean | void>;
   onViewLedger?: (riderId: string) => void;
 }
 
@@ -212,14 +212,20 @@ export const RiderAdvanceModal: React.FC<RiderAdvanceModalProps> = ({
 
   const statementUrl = generateStatementUrl(rider.id);
 
+  const visibleAdvances = useMemo(() => {
+    return (rider.advances || []).filter(
+      (adv) => adv && !adv.isDeleted && (adv as any).status !== 'DELETED' && (adv as any).status !== 'RESET_ARCHIVED'
+    );
+  }, [rider.advances]);
+
   // Active values for dynamic 1-tap dispatch
   const activeAmountForMsg = numericAmount > 0
     ? numericAmount
-    : (rider.advances && rider.advances.length > 0 ? (rider.advances[0]?.amount || 0) : previousAdvanceTotal);
+    : (visibleAdvances.length > 0 ? (visibleAdvances[0]?.amount || 0) : previousAdvanceTotal);
 
   const activeReasonForMsg = numericAmount > 0
     ? (reason.trim() || 'एडवांस')
-    : (rider.advances && rider.advances.length > 0 ? (rider.advances[0]?.reason || 'एडवांस') : 'एडवांस');
+    : (visibleAdvances.length > 0 ? (visibleAdvances[0]?.reason || 'एडवांस') : 'एडवांस');
 
   const activeTotalForMsg = numericAmount > 0 ? currentTotalAdvance : previousAdvanceTotal;
 
@@ -473,13 +479,14 @@ export const RiderAdvanceModal: React.FC<RiderAdvanceModalProps> = ({
         advances: updatedAdvances,
       };
 
-      await onDeleteAdvance(updatedRider, advId);
-
-      if (editingAdvance?.id === advId) {
-        handleCancelEdit();
+      const res = await onDeleteAdvance(updatedRider, advId);
+      if (res !== false) {
+        if (editingAdvance?.id === advId) {
+          handleCancelEdit();
+        }
+        setToastMessage('एडवांस एंट्री कचरा पेटी में स्थानांतरित की गई।');
+        setTimeout(() => setToastMessage(null), 3000);
       }
-      setToastMessage('एडवांस एंट्री कचरा पेटी में स्थानांतरित की गई।');
-      setTimeout(() => setToastMessage(null), 3000);
       setDeletingAdvanceEntry(null);
     } catch (err: any) {
       console.error('Error deleting advance item:', err);
@@ -492,12 +499,12 @@ export const RiderAdvanceModal: React.FC<RiderAdvanceModalProps> = ({
   return (
     <div 
       id="rider-advance-modal-backdrop"
-      className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-[100] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
       onClick={onClose}
     >
       {/* On-screen Toast Notification */}
       {toastMessage && (
-        <div className="fixed top-5 left-1/2 -translate-x-1/2 z-[60] bg-emerald-600 text-white px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-2.5 text-xs font-semibold animate-in slide-in-from-top duration-200">
+        <div className="fixed top-5 left-1/2 -translate-x-1/2 z-[130] bg-emerald-600 text-white px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-2.5 text-xs font-semibold animate-in slide-in-from-top duration-200">
           <Check className="w-4 h-4 text-emerald-200 shrink-0" />
           <span>{toastMessage}</span>
         </div>
@@ -505,7 +512,7 @@ export const RiderAdvanceModal: React.FC<RiderAdvanceModalProps> = ({
 
       <div 
         id="rider-advance-modal-card"
-        className="bg-slate-900 border border-slate-700/80 rounded-2xl w-full max-w-2xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden my-auto animate-in fade-in"
+        className="bg-slate-900 border border-slate-700/80 rounded-2xl w-full max-w-2xl max-h-[86dvh] flex flex-col shadow-2xl overflow-hidden my-auto animate-in fade-in"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -878,7 +885,7 @@ export const RiderAdvanceModal: React.FC<RiderAdvanceModalProps> = ({
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
                 <Clock className="w-4 h-4 text-blue-400" />
-                <span>पिछला अग्रिम इतिहास (Advance History - {(rider.advances || []).length})</span>
+                <span>पिछला अग्रिम इतिहास (Advance History - {visibleAdvances.length})</span>
               </h3>
 
               <div className="flex items-center gap-2">
@@ -893,79 +900,202 @@ export const RiderAdvanceModal: React.FC<RiderAdvanceModalProps> = ({
               </div>
             </div>
 
-            {(!rider.advances || rider.advances.length === 0) ? (
+            {visibleAdvances.length === 0 ? (
               <div className="p-6 text-center rounded-xl bg-slate-950/40 border border-slate-800 text-slate-400 text-xs">
                 इस राइडर के लिए अभी तक कोई अग्रिम दर्ज नहीं किया गया है।
               </div>
             ) : (
-              <div className="border border-slate-800 rounded-xl overflow-hidden bg-slate-950/60 max-h-56 overflow-y-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-800 bg-slate-900/90 text-slate-400 font-semibold sticky top-0 z-10">
-                      <th className="py-2 px-3">Date</th>
-                      <th className="py-2 px-3 text-right">Advance Amount</th>
-                      <th className="py-2 px-3">Reason / Notes</th>
-                      <th className="py-2 px-3 text-center">Status</th>
-                      <th className="py-2 px-3 text-right">Running Balance</th>
-                      <th className="py-2 px-2 text-center w-16">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/60 font-mono">
-                    {rider.advances.map((adv) => {
-                      const isUnsettled = isUnsettledAdvance(adv, settlements, rider.id);
-                      return (
-                        <tr key={adv.id} className="hover:bg-slate-850/40 transition">
-                          <td className="py-2 px-3 text-slate-200">
-                            {adv.date ? formatDateDisplay(adv.date) : formatDateDisplay(adv.createdAt)}
-                          </td>
-                          <td className="py-2 px-3 text-right font-bold text-rose-400">
-                            + {formatINR(adv.amount)}
-                          </td>
-                          <td className="py-2 px-3 text-slate-300 font-sans text-[11px]">
-                            {adv.reason || 'सामान्य एडवांस'}
-                          </td>
-                          <td className="py-2 px-3 text-center whitespace-nowrap">
-                            {isUnsettled ? (
-                              <span className="text-[10px] px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/30 font-bold font-sans">
-                                सक्रिय
+              <>
+                {/* Mobile Card List (No horizontal scroll needed; Edit/Delete always visible) */}
+                <div className="sm:hidden space-y-2 max-h-72 overflow-y-auto pr-0.5">
+                  {visibleAdvances.map((adv) => {
+                    const isRec = Boolean(adv.isRecovery || adv.type === 'recovery');
+                    const isSynthetic =
+                      String(adv.id || '').startsWith('settle_adj') ||
+                      String(adv.id || '').startsWith('adv_cf_') ||
+                      Boolean(adv.reason?.includes('सेटलमेंट समायोजन'));
+                    const isExplicitlySettled =
+                      adv.isSettled === true ||
+                      (adv as any).status === 'PAID' ||
+                      (adv as any).status === 'SETTLED' ||
+                      Boolean(adv.settlementId || adv.settledPayoutId) ||
+                      settlements.some(
+                        (s) =>
+                          (!rider.id || String(s.riderId).trim() === String(rider.id).trim()) &&
+                          (!s.status || s.status.trim().toUpperCase() === 'PAID' || s.status.trim().toUpperCase() === 'SETTLED') &&
+                          adv.id !== `adv_deficit_${s.id}` &&
+                          adv.id !== `adv_rem_${s.id}` &&
+                          !String(adv.id || '').endsWith('_rem') &&
+                          Array.isArray(s.settledAdvanceIds) &&
+                          s.settledAdvanceIds.some((id) => String(id).trim() === String(adv.id || '').trim())
+                      );
+                    const isUnsettled = isRec ? !isExplicitlySettled : isUnsettledAdvance(adv, settlements, rider.id);
+                    const canModify = isUnsettled && !isSynthetic;
+                    return (
+                      <div
+                        key={`m-adv-${adv.id}`}
+                        className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-[11px] font-mono text-slate-300">
+                                {adv.date ? formatDateDisplay(adv.date) : formatDateDisplay(adv.createdAt)}
                               </span>
-                            ) : (
-                              <span className="text-[10px] px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold font-sans">
-                                सेटल (Settled)
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-2 px-3 text-right font-bold text-amber-300">
-                            {formatINR(adv.runningBalance !== undefined ? adv.runningBalance : previousAdvanceTotal)}
-                          </td>
-                          <td className="py-2 px-2 text-center">
-                            <div className="flex items-center justify-center gap-1">
+                              {isUnsettled ? (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-bold">
+                                  सक्रिय
+                                </span>
+                              ) : (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold">
+                                  सेटल
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-slate-200 mt-1 break-words">
+                              {adv.reason || 'सामान्य एडवांस'}
+                            </p>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <div className={`text-sm font-mono font-bold ${isRec ? 'text-emerald-400' : 'text-rose-400'}`}>
+                              {isRec ? '-' : '+'} {formatINR(Math.abs(Number(adv.amount) || 0))}
+                            </div>
+                            <div className="text-[10px] text-amber-300/90 font-mono mt-0.5">
+                              बैलेंस: {formatINR(adv.runningBalance !== undefined ? adv.runningBalance : previousAdvanceTotal)}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-end gap-2 pt-1.5 border-t border-slate-800/80">
+                          {canModify ? (
+                            <>
                               <button
                                 type="button"
                                 onClick={() => handleStartEdit(adv)}
-                                className="text-slate-400 hover:text-amber-400 p-1 rounded hover:bg-slate-800 transition"
-                                title="एडवांस एंट्री में बदलाव करें (Edit Entry)"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 text-[11px] font-semibold transition cursor-pointer"
                               >
-                                <Pencil className="w-3.5 h-3.5" />
+                                <Pencil className="w-3 h-3" />
+                                <span>एडिट</span>
                               </button>
                               {onDeleteAdvance && (
                                 <button
                                   type="button"
                                   onClick={() => setDeletingAdvanceEntry(adv)}
-                                  className="text-slate-500 hover:text-rose-400 p-1 rounded hover:bg-slate-800 transition cursor-pointer"
-                                  title="एडवांस हटाएं (Delete Entry)"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-950/60 hover:bg-rose-900/70 text-rose-300 border border-rose-800/60 text-[11px] font-semibold transition cursor-pointer"
                                 >
-                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>डिलीट</span>
                                 </button>
                               )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                            </>
+                          ) : (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-400 border border-slate-700">
+                              ✓ सेटल
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Desktop Table (Now with overflow-x-auto + opaque sticky header) */}
+                <div className="hidden sm:block border border-slate-800 rounded-xl bg-slate-950/60 max-h-60 overflow-x-auto overflow-y-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-800 bg-slate-900 text-slate-300 font-semibold sticky top-0 z-10 shadow-sm">
+                        <th className="py-2 px-3 bg-slate-900 whitespace-nowrap">Date</th>
+                        <th className="py-2 px-3 text-right bg-slate-900 whitespace-nowrap">Advance Amount</th>
+                        <th className="py-2 px-3 bg-slate-900">Reason / Notes</th>
+                        <th className="py-2 px-3 text-center bg-slate-900 whitespace-nowrap">Status</th>
+                        <th className="py-2 px-3 text-right bg-slate-900 whitespace-nowrap">Running Balance</th>
+                        <th className="py-2 px-2 text-center w-20 bg-slate-900 whitespace-nowrap">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60 font-mono">
+                      {visibleAdvances.map((adv) => {
+                        const isRec = Boolean(adv.isRecovery || adv.type === 'recovery');
+                        const isSynthetic =
+                          String(adv.id || '').startsWith('settle_adj') ||
+                          String(adv.id || '').startsWith('adv_cf_') ||
+                          Boolean(adv.reason?.includes('सेटलमेंट समायोजन'));
+                        const isExplicitlySettled =
+                          adv.isSettled === true ||
+                          (adv as any).status === 'PAID' ||
+                          (adv as any).status === 'SETTLED' ||
+                          Boolean(adv.settlementId || adv.settledPayoutId) ||
+                          settlements.some(
+                            (s) =>
+                              (!rider.id || String(s.riderId).trim() === String(rider.id).trim()) &&
+                              (!s.status || s.status.trim().toUpperCase() === 'PAID' || s.status.trim().toUpperCase() === 'SETTLED') &&
+                              adv.id !== `adv_deficit_${s.id}` &&
+                              adv.id !== `adv_rem_${s.id}` &&
+                              !String(adv.id || '').endsWith('_rem') &&
+                              Array.isArray(s.settledAdvanceIds) &&
+                              s.settledAdvanceIds.some((id) => String(id).trim() === String(adv.id || '').trim())
+                          );
+                        const isUnsettled = isRec ? !isExplicitlySettled : isUnsettledAdvance(adv, settlements, rider.id);
+                        const canModify = isUnsettled && !isSynthetic;
+                        return (
+                          <tr key={adv.id} className="hover:bg-slate-850/40 transition">
+                            <td className="py-2 px-3 text-slate-200 whitespace-nowrap">
+                              {adv.date ? formatDateDisplay(adv.date) : formatDateDisplay(adv.createdAt)}
+                            </td>
+                            <td className={`py-2 px-3 text-right font-bold whitespace-nowrap ${isRec ? 'text-emerald-400' : 'text-rose-400'}`}>
+                              {isRec ? '-' : '+'} {formatINR(Math.abs(Number(adv.amount) || 0))}
+                            </td>
+                            <td className="py-2 px-3 text-slate-300 font-sans text-[11px]">
+                              {adv.reason || 'सामान्य एडवांस'}
+                            </td>
+                            <td className="py-2 px-3 text-center whitespace-nowrap">
+                              {isUnsettled ? (
+                                <span className="text-[10px] px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/30 font-bold font-sans">
+                                  सक्रिय
+                                </span>
+                              ) : (
+                                <span className="text-[10px] px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold font-sans">
+                                  सेटल (Settled)
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2 px-3 text-right font-bold text-amber-300 whitespace-nowrap">
+                              {formatINR(adv.runningBalance !== undefined ? adv.runningBalance : previousAdvanceTotal)}
+                            </td>
+                            <td className="py-2 px-2 text-center whitespace-nowrap">
+                              {canModify ? (
+                                <div className="flex items-center justify-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStartEdit(adv)}
+                                    className="text-slate-400 hover:text-amber-400 p-1 rounded hover:bg-slate-800 transition cursor-pointer"
+                                    title="एडवांस एंट्री में बदलाव करें (Edit Entry)"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                  {onDeleteAdvance && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setDeletingAdvanceEntry(adv)}
+                                      className="text-slate-500 hover:text-rose-400 p-1 rounded hover:bg-slate-800 transition cursor-pointer"
+                                      title="एडवांस हटाएं (कचरा पेटी में भेजें)"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold font-sans bg-slate-800 text-slate-400 border border-slate-700">
+                                  ✓ सेटल
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </div>
         </div>
@@ -989,7 +1119,7 @@ export const RiderAdvanceModal: React.FC<RiderAdvanceModalProps> = ({
 
       {/* In-App Confirm Delete Advance Modal (Android WebView Safe, zero window.confirm) */}
       {deletingAdvanceEntry && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-sm animate-in fade-in">
+        <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-sm animate-in fade-in">
           <div 
             className="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-2xl p-5 shadow-2xl space-y-4 animate-in zoom-in-95"
             onClick={(e) => e.stopPropagation()}
@@ -1000,7 +1130,7 @@ export const RiderAdvanceModal: React.FC<RiderAdvanceModalProps> = ({
               </div>
               <div>
                 <h3 className="font-bold text-sm text-white">एडवांस एंट्री हटाएं?</h3>
-                <p className="text-xs text-slate-400">यह रिकॉर्ड डेटाबेस से हटा दिया जाएगा।</p>
+                <p className="text-xs text-slate-400">यह एंट्री कचरा पेटी (Recycle Bin) में चली जाएगी। बाद में वापस ला सकते हैं।</p>
               </div>
             </div>
 

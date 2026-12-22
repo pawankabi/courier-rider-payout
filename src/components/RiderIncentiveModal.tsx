@@ -18,8 +18,9 @@ import {
   Bike,
   Pencil
 } from 'lucide-react';
-import { Rider, RiderIncentiveEntry } from '../types';
+import { Rider, RiderIncentiveEntry, SettlementRecord } from '../types';
 import { formatINR, formatDateDisplay, getTodayDateString, formatPhoneNumber, getCleanPhoneDigits } from '../utils/formatters';
+import { isUnsettledIncentive, calculateNetActiveAdvance } from '../utils/payoutCalculations';
 import { 
   generateStatementUrl, 
   formatIncentiveSmsText, 
@@ -30,6 +31,7 @@ import { isNativeAndroid } from '../services/nativeSms';
 
 interface RiderIncentiveModalProps {
   rider: Rider;
+  settlements?: SettlementRecord[];
   hubName?: string;
   hubSignature?: string;
   onClose: () => void;
@@ -37,7 +39,7 @@ interface RiderIncentiveModalProps {
     riderId: string, 
     incentiveData: { id?: string; amount: number; reason: string; date: string }
   ) => Promise<void>;
-  onDeleteIncentive?: (riderId: string, incentiveId: string) => Promise<void>;
+  onDeleteIncentive?: (riderId: string, incentiveId: string) => Promise<boolean | void>;
   onViewLedger?: (riderId: string) => void;
 }
 
@@ -52,6 +54,7 @@ const PRESET_REASONS = [
 
 export const RiderIncentiveModal: React.FC<RiderIncentiveModalProps> = ({
   rider,
+  settlements = [],
   hubName = 'कूरियर हब',
   hubSignature,
   onClose,
@@ -97,7 +100,13 @@ export const RiderIncentiveModal: React.FC<RiderIncentiveModalProps> = ({
   }, [onClose, editingIncentive, deletingIncentiveEntry]);
 
   const numericAmount = Math.max(0, Number(amount) || parseFloat(amount) || 0);
-  const currentTotalIncentive = Number(rider.totalIncentive) || 0;
+  const { netIncentive: liveNetIncentive } = calculateNetActiveAdvance(
+    rider.advances,
+    rider.incentives,
+    settlements,
+    rider.id
+  );
+  const currentTotalIncentive = liveNetIncentive;
   const projectedTotalIncentive = currentTotalIncentive + numericAmount;
   const statementUrl = generateStatementUrl(rider.id);
 
@@ -196,9 +205,11 @@ export const RiderIncentiveModal: React.FC<RiderIncentiveModalProps> = ({
     setIsDeleting(true);
 
     try {
-      await onDeleteIncentive(rider.id, incId);
-      setToastMessage('इंसेंटिव रिकॉर्ड सफलतापूर्वक हटा दिया गया।');
-      setTimeout(() => setToastMessage(null), 3000);
+      const res = await onDeleteIncentive(rider.id, incId);
+      if (res !== false) {
+        setToastMessage('इंसेंटिव एंट्री कचरा पेटी में स्थानांतरित की गई।');
+        setTimeout(() => setToastMessage(null), 3000);
+      }
       setDeletingIncentiveEntry(null);
     } catch (err: any) {
       console.error('Error deleting incentive item:', err);
@@ -215,12 +226,15 @@ export const RiderIncentiveModal: React.FC<RiderIncentiveModalProps> = ({
   };
 
   const cleanDigits = getCleanPhoneDigits(rider.phone).slice(-10);
+  const activeIncentives = (rider.incentives || []).filter(
+    (inc) => inc && !inc.isDeleted && inc.status !== 'DELETED' && inc.status !== 'RESET_ARCHIVED'
+  );
   const activeAmountForMsg = numericAmount > 0 
     ? numericAmount 
-    : (rider.incentives && rider.incentives.length > 0 ? (rider.incentives[0]?.amount || 0) : currentTotalIncentive);
+    : (activeIncentives.length > 0 ? (activeIncentives[0]?.amount || 0) : currentTotalIncentive);
   const activeReasonForMsg = numericAmount > 0
     ? (reason.trim() || 'इंसेंटिव')
-    : (rider.incentives && rider.incentives.length > 0 ? (rider.incentives[0]?.reason || 'इंसेंटिव') : 'इंसेंटिव');
+    : (activeIncentives.length > 0 ? (activeIncentives[0]?.reason || 'इंसेंटिव') : 'इंसेंटिव');
   const persistentSmsMessage = formatIncentiveSmsText({
     riderName: rider.name,
     amount: activeAmountForMsg,
@@ -233,11 +247,11 @@ export const RiderIncentiveModal: React.FC<RiderIncentiveModalProps> = ({
 
   return (
     <div 
-      className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-[100] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
       onClick={onClose}
     >
       <div 
-        className="bg-slate-900 border border-slate-700/80 rounded-2xl w-full max-w-2xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden my-auto"
+        className="bg-slate-900 border border-slate-700/80 rounded-2xl w-full max-w-2xl max-h-[86dvh] flex flex-col shadow-2xl overflow-hidden my-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header Ribbon */}
@@ -290,7 +304,7 @@ export const RiderIncentiveModal: React.FC<RiderIncentiveModalProps> = ({
                 {formatINR(currentTotalIncentive)}
               </div>
               <span className="text-[10px] text-slate-500 block mt-0.5">
-                {(rider.incentives || []).length} रिकॉर्ड्स दर्ज
+                {activeIncentives.length} रिकॉर्ड्स दर्ज
               </span>
             </div>
 
@@ -461,72 +475,168 @@ export const RiderIncentiveModal: React.FC<RiderIncentiveModalProps> = ({
             <div className="p-3 bg-slate-900/80 border-b border-slate-800 flex items-center justify-between">
               <h4 className="text-xs font-bold text-white flex items-center gap-1.5">
                 <Clock className="w-3.5 h-3.5 text-emerald-400" />
-                <span>इंसेंटिव इतिहास (Incentive History - {(rider.incentives || []).length})</span>
+                <span>इंसेंटिव इतिहास (Incentive History - {activeIncentives.length})</span>
               </h4>
               <span className="text-[10px] text-slate-400 font-mono">
                 कुल: <strong className="text-emerald-400">{formatINR(currentTotalIncentive)}</strong>
               </span>
             </div>
 
-            {(!rider.incentives || rider.incentives.length === 0) ? (
+            {activeIncentives.length === 0 ? (
               <div className="p-6 text-center text-xs text-slate-500">
                 इस राइडर के लिए अभी तक कोई इंसेंटिव दर्ज नहीं है।
               </div>
             ) : (
-              <div className="overflow-x-auto max-h-64">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-800 bg-slate-900/60 text-slate-400 sticky top-0">
-                      <th className="py-2 px-3">Date</th>
-                      <th className="py-2 px-3">Reason</th>
-                      <th className="py-2 px-3 text-right">Amount (₹)</th>
-                      <th className="py-2 px-3 text-center">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/60 font-mono">
-                    {rider.incentives.map((inc) => (
-                      <tr key={inc.id} className="hover:bg-slate-900/40">
-                        <td className="py-2 px-3 text-slate-300">
-                          {inc.date ? formatDateDisplay(inc.date) : formatDateDisplay(inc.createdAt)}
-                        </td>
-                        <td className="py-2 px-3 font-sans text-slate-200">
-                          <span className="font-medium">{inc.reason || 'इंसेंटिव / बोनस'}</span>
-                          {inc.source === 'surplus' && (
-                            <span className="ml-1.5 text-[9px] px-1.5 py-0.2 rounded bg-cyan-950 text-cyan-300 border border-cyan-800">
-                              सरप्लस
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-2 px-3 text-right font-bold text-emerald-400">
-                          + {formatINR(inc.amount)}
-                        </td>
-                        <td className="py-2 px-3 text-center">
-                          <div className="flex items-center justify-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => handleStartEdit(inc)}
-                              className="p-1 rounded text-slate-400 hover:text-amber-400 hover:bg-slate-800 transition cursor-pointer"
-                              title="इंसेंटिव एडिट करें (Edit Incentive)"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                            {onDeleteIncentive && (
+              <>
+                {/* Mobile Card List (Zero overlap, zero horizontal clipping) */}
+                <div className="sm:hidden p-2.5 space-y-2 max-h-72 overflow-y-auto">
+                  {activeIncentives.map((inc) => {
+                    const isUnsettled = isUnsettledIncentive(inc, settlements, rider.id);
+                    return (
+                      <div
+                        key={`m-inc-${inc.id}`}
+                        className="p-3 rounded-xl bg-slate-950/75 border border-slate-800 space-y-2"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-[11px] font-mono text-slate-300">
+                                {inc.date ? formatDateDisplay(inc.date) : formatDateDisplay(inc.createdAt)}
+                              </span>
+                              {isUnsettled ? (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-bold">
+                                  सक्रिय
+                                </span>
+                              ) : (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 font-bold">
+                                  सेटल
+                                </span>
+                              )}
+                              {inc.source === 'surplus' && (
+                                <span className="text-[9px] px-1.5 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-800">
+                                  सरप्लस
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-slate-200 mt-1 break-words font-medium">
+                              {inc.reason || 'इंसेंटिव / बोनस'}
+                            </p>
+                          </div>
+                          <div className="text-right font-mono font-bold text-emerald-400 text-sm shrink-0">
+                            + {formatINR(inc.amount)}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-end gap-2 pt-1.5 border-t border-slate-800/80">
+                          {isUnsettled ? (
+                            <>
                               <button
                                 type="button"
-                                onClick={() => setDeletingIncentiveEntry(inc)}
-                                className="p-1 rounded text-slate-500 hover:text-rose-400 hover:bg-slate-800 transition cursor-pointer"
-                                title="इंसेंटिव हटाएं (Delete from Database)"
+                                onClick={() => handleStartEdit(inc)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 text-[11px] font-semibold transition cursor-pointer"
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
+                                <Pencil className="w-3 h-3" />
+                                <span>एडिट</span>
                               </button>
-                            )}
-                          </div>
-                        </td>
+                              {onDeleteIncentive && (
+                                <button
+                                  type="button"
+                                  onClick={() => setDeletingIncentiveEntry(inc)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-950/60 hover:bg-rose-900/70 text-rose-300 border border-rose-800/60 text-[11px] font-semibold transition cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>डिलीट</span>
+                                </button>
+                              )}
+                            </>
+                          ) : (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-400 border border-slate-700">
+                              ✓ सेटल
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Desktop Table (Opaque sticky header so rows never bleed behind header text) */}
+                <div className="hidden sm:block overflow-x-auto overflow-y-auto max-h-64">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-800 bg-slate-900 text-slate-300 sticky top-0 z-10 shadow-sm">
+                        <th className="py-2 px-3 bg-slate-900 whitespace-nowrap">Date</th>
+                        <th className="py-2 px-3 bg-slate-900">Reason</th>
+                        <th className="py-2 px-3 text-center bg-slate-900 whitespace-nowrap">Status</th>
+                        <th className="py-2 px-3 text-right bg-slate-900 whitespace-nowrap">Amount (₹)</th>
+                        <th className="py-2 px-3 text-center bg-slate-900 whitespace-nowrap">Action</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60 font-mono">
+                      {activeIncentives.map((inc) => {
+                        const isUnsettled = isUnsettledIncentive(inc, settlements, rider.id);
+                        return (
+                          <tr key={inc.id} className="hover:bg-slate-900/40">
+                            <td className="py-2 px-3 text-slate-300 whitespace-nowrap">
+                              {inc.date ? formatDateDisplay(inc.date) : formatDateDisplay(inc.createdAt)}
+                            </td>
+                            <td className="py-2 px-3 font-sans text-slate-200">
+                              <span className="font-medium">{inc.reason || 'इंसेंटिव / बोनस'}</span>
+                              {inc.source === 'surplus' && (
+                                <span className="ml-1.5 text-[9px] px-1.5 py-0.2 rounded bg-cyan-950 text-cyan-300 border border-cyan-800">
+                                  सरप्लस
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2 px-3 text-center whitespace-nowrap">
+                              {isUnsettled ? (
+                                <span className="text-[10px] px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-bold font-sans">
+                                  सक्रिय
+                                </span>
+                              ) : (
+                                <span className="text-[10px] px-2 py-0.5 rounded-md bg-slate-800 text-slate-300 border border-slate-700 font-bold font-sans">
+                                  सेटल
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2 px-3 text-right font-bold text-emerald-400 whitespace-nowrap">
+                              + {formatINR(inc.amount)}
+                            </td>
+                            <td className="py-2 px-3 text-center whitespace-nowrap">
+                              {isUnsettled ? (
+                                <div className="flex items-center justify-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStartEdit(inc)}
+                                    className="p-1 rounded text-slate-400 hover:text-amber-400 hover:bg-slate-800 transition cursor-pointer"
+                                    title="इंसेंटिव एडिट करें (Edit Incentive)"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                  {onDeleteIncentive && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setDeletingIncentiveEntry(inc)}
+                                      className="p-1 rounded text-slate-500 hover:text-rose-400 hover:bg-slate-800 transition cursor-pointer"
+                                      title="इंसेंटिव हटाएं (कचरा पेटी में भेजें)"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold font-sans bg-slate-800 text-slate-400 border border-slate-700">
+                                  ✓ सेटल
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </div>
         </div>
@@ -534,7 +644,7 @@ export const RiderIncentiveModal: React.FC<RiderIncentiveModalProps> = ({
 
       {/* Edit Incentive Modal */}
       {editingIncentive && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-sm animate-in fade-in">
+        <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-sm animate-in fade-in">
           <div 
             className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-2xl p-5 shadow-2xl space-y-4 animate-in zoom-in-95"
             onClick={(e) => e.stopPropagation()}
@@ -637,7 +747,7 @@ export const RiderIncentiveModal: React.FC<RiderIncentiveModalProps> = ({
 
       {/* In-App Confirm Delete Incentive Modal (Android WebView safe, zero window.confirm) */}
       {deletingIncentiveEntry && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-sm animate-in fade-in">
+        <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-sm animate-in fade-in">
           <div 
             className="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-2xl p-5 shadow-2xl space-y-4 animate-in zoom-in-95"
             onClick={(e) => e.stopPropagation()}
@@ -648,7 +758,7 @@ export const RiderIncentiveModal: React.FC<RiderIncentiveModalProps> = ({
               </div>
               <div>
                 <h3 className="font-bold text-sm text-white">इंसेंटिव हटाएं?</h3>
-                <p className="text-xs text-slate-400">यह रिकॉर्ड डेटाबेस से हटा दिया जाएगा।</p>
+                <p className="text-xs text-slate-400">यह एंट्री कचरा पेटी (Recycle Bin) में चली जाएगी। बाद में वापस ला सकते हैं।</p>
               </div>
             </div>
 
@@ -707,7 +817,7 @@ export const RiderIncentiveModal: React.FC<RiderIncentiveModalProps> = ({
 
       {/* On-screen Toast Notification */}
       {toastMessage && (
-        <div className="fixed top-5 left-1/2 -translate-x-1/2 z-[80] bg-emerald-600 text-white px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-2.5 text-xs font-semibold animate-in slide-in-from-top duration-200">
+        <div className="fixed top-5 left-1/2 -translate-x-1/2 z-[130] bg-emerald-600 text-white px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-2.5 text-xs font-semibold animate-in slide-in-from-top duration-200">
           <Check className="w-4 h-4 text-emerald-200 shrink-0" />
           <span>{toastMessage}</span>
         </div>

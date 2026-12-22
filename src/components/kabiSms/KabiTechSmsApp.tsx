@@ -762,7 +762,8 @@ export const KabiTechSmsApp: React.FC<KabiTechSmsAppProps> = ({
 
   return (
     <div
-      className="fixed inset-0 h-[100dvh] w-full z-[105] bg-white text-slate-900 flex flex-col overflow-hidden"
+      className="kabi-fullscreen-root fixed inset-0 h-[100dvh] w-full z-[105] bg-white text-slate-900 flex flex-col overflow-hidden"
+      style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
     >
       {/* Inline Toast Feedback */}
       {statusToast && (

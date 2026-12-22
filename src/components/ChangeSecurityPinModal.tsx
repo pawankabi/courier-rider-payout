@@ -64,7 +64,7 @@ export const ChangeSecurityPinModal: React.FC<ChangeSecurityPinModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in">
+    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in">
       <div className="relative w-full max-w-md bg-slate-900 border border-slate-750 rounded-3xl shadow-2xl overflow-hidden my-auto text-slate-100">
         {/* Header */}
         <div className="px-6 pt-6 pb-4 bg-gradient-to-br from-slate-900 to-indigo-950 border-b border-slate-800 flex items-start justify-between">

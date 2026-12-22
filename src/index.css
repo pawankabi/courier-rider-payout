@@ -56,6 +56,40 @@
   }
 }
 
+/* =========================================================================
+   UNIVERSAL MOBILE SAFE-AREA & PROPORTIONAL MODAL SIZING
+   Keeps Main App & Rider App modals/pages cleanly inset away from top
+   Android status bar (network/battery icons) & bottom navigation/back bar
+   ========================================================================= */
+:root {
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+}
+
+@media screen {
+  .safe-fullscreen-root {
+    padding-top: max(0.5rem, env(safe-area-inset-top, 0px));
+    padding-bottom: max(1rem, env(safe-area-inset-bottom, 0px));
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+  }
+
+  .fixed.inset-0.flex:not(.pointer-events-none):not([id="cod-standalone-subapp-root"]):not(.kabi-fullscreen-root):not(.pdf-viewer-overlay):not(.safe-fullscreen-root) {
+    padding-top: max(1.75rem, calc(env(safe-area-inset-top, 0px) + 1rem)) !important;
+    padding-bottom: max(1.75rem, calc(env(safe-area-inset-bottom, 0px) + 1rem)) !important;
+    padding-left: max(0.75rem, env(safe-area-inset-left, 0px)) !important;
+    padding-right: max(0.75rem, env(safe-area-inset-right, 0px)) !important;
+  }
+
+  .fixed.inset-0.flex:not(.pointer-events-none):not([id="cod-standalone-subapp-root"]):not(.kabi-fullscreen-root):not(.pdf-viewer-overlay):not(.safe-fullscreen-root) > div {
+    max-height: calc(100vh - 3.5rem) !important;
+    max-height: calc(100dvh - max(3.5rem, calc(env(safe-area-inset-top, 0px) + env(safe-area-inset-bottom, 0px) + 2rem))) !important;
+    max-width: 100%;
+  }
+}
+
 /* Horizontal scroll containers: Daily Entry table, Rider Ledger, Settlement table MUST scroll horizontally freely */
 .overflow-x-auto,
 [class*="overflow-x-auto"],

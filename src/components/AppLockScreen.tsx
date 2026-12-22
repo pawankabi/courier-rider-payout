@@ -140,7 +140,7 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
   return (
     <div 
       id="app-lock-screen"
-      className="fixed inset-0 z-[200] flex flex-col items-center justify-center p-4 bg-slate-950/95 backdrop-blur-xl text-slate-100 select-none animate-in fade-in duration-300"
+      className="safe-fullscreen-root fixed inset-0 z-[200] flex flex-col items-center justify-center p-4 bg-slate-950/95 backdrop-blur-xl text-slate-100 select-none animate-in fade-in duration-300"
     >
       {/* Background radial gradient glow */}
       <div className="absolute inset-0 bg-radial from-blue-600/10 via-slate-950/80 to-slate-950 pointer-events-none" />

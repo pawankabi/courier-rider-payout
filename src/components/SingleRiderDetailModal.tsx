@@ -657,7 +657,7 @@ export const SingleRiderDetailModal: React.FC<SingleRiderDetailModalProps> = ({
                 <div className="overflow-x-auto max-h-72">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
-                      <tr className="border-b border-slate-800 bg-slate-900/90 text-slate-400 font-semibold sticky top-0 z-10">
+                      <tr className="border-b border-slate-800 bg-slate-900 text-slate-300 font-semibold sticky top-0 z-10 shadow-sm">
                         <th className="py-2.5 px-3">Date</th>
                         <th className="py-2.5 px-3 text-right">Parcels</th>
                         <th className="py-2.5 px-3 text-right">Base</th>

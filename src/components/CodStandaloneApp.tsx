@@ -2511,12 +2511,13 @@ export const CodStandaloneApp: React.FC<Props> = ({
   return (
     <div 
       id="cod-standalone-subapp-root"
-      className="fixed inset-0 z-[100] h-screen w-screen bg-slate-950 text-slate-100 flex flex-col font-sans overflow-hidden select-none sm:select-auto"
+      className="fixed inset-0 z-[100] h-[100dvh] w-screen bg-slate-950 text-slate-100 flex flex-col font-sans overflow-hidden select-none sm:select-auto"
+      style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom, 0px))' }}
     >
       {/* 1. DEDICATED TOP APP BAR FOR COD SUB-APP (Safe-area aware for Android status bar) */}
       <header
         className="bg-gradient-to-r from-emerald-950 via-slate-900 to-sky-950 px-3 pb-2.5 sm:px-5 sm:pb-3 border-b border-emerald-500/30 flex items-center justify-between gap-2 sm:gap-3 shrink-0 shadow-lg shadow-emerald-950/40 z-30"
-        style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top, 0.75rem))' }}
+        style={{ paddingTop: 'max(0.85rem, env(safe-area-inset-top, 0px))' }}
       >
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           {/* Prominent Exit Button to Admin Dashboard */}

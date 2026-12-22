@@ -1,12 +1,12 @@
 {
   "name": "react-example",
   "private": true,
-  "version": "1.0.58",
+  "version": "1.0.80",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "bump:version": "node scripts/bump-and-sync-assets.js",
-    "build": "node scripts/bump-and-sync-assets.js && vite build && node scripts/post-build.js",
+    "build": "node scripts/bump-and-sync-assets.js && vite build && VITE_SKIP_COMPANION=true node scripts/post-build.js",
     "build:admin": "vite build && node scripts/post-build.js",
     "build:companion": "VITE_APP_TARGET=cod_companion vite build --outDir dist-companion",
     "build:all": "npm run build:admin && npm run build:companion",

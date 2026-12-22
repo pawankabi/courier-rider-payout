@@ -95,7 +95,7 @@ interface Props {
   ) => void;
   onToggleEntryStatus?: (entryId: string) => void;
   onSaveAdvance?: (updatedRider: Rider, newAdvance: RiderAdvanceEntry) => Promise<void>;
-  onDeleteAdvance?: (updatedRider: Rider, advanceId: string) => Promise<void>;
+  onDeleteAdvance?: (updatedRider: Rider, advanceId: string) => Promise<boolean | void>;
   onSaveIncentive?: (
     riderId: string,
     incentive: {
@@ -104,7 +104,7 @@ interface Props {
       date: string;
     }
   ) => Promise<void>;
-  onDeleteIncentive?: (riderId: string, incentiveId: string) => Promise<void>;
+  onDeleteIncentive?: (riderId: string, incentiveId: string) => Promise<boolean | void>;
   onResetRiderAccount?: (riderId: string) => Promise<void>;
   onViewLedger?: (riderId: string) => void;
   settlements?: SettlementRecord[];
@@ -217,7 +217,7 @@ export const RidersTab: React.FC<Props> = ({
   // Full-screen in-app rendering of CodCompanionApp when opened internally without external browser
   if (isInternalCompanionOpen) {
     return (
-      <div className="fixed inset-0 z-50 bg-slate-900 overflow-y-auto">
+      <div className="safe-fullscreen-root fixed inset-0 z-[60] bg-slate-900 overflow-y-auto">
         <CodCompanionApp onBackToMainApp={() => setIsInternalCompanionOpen(false)} />
       </div>
     );
@@ -2251,14 +2251,20 @@ export const RidersTab: React.FC<Props> = ({
       {advanceModalRider && (
         <RiderAdvanceModal
           rider={riders.find((r) => r.id === advanceModalRider.id) || advanceModalRider}
+          settlements={settlements}
+          deliveries={entries}
           onClose={() => setAdvanceModalRider(null)}
           onSaveAdvance={async (updatedRider, newAdv) => {
             if (onSaveAdvance) await onSaveAdvance(updatedRider, newAdv);
             setAdvanceModalRider(updatedRider);
           }}
           onDeleteAdvance={async (updatedRider, advId) => {
-            if (onDeleteAdvance) await onDeleteAdvance(updatedRider, advId);
-            setAdvanceModalRider(updatedRider);
+            if (!onDeleteAdvance) return false;
+            const res = await onDeleteAdvance(updatedRider, advId);
+            if (res !== false) {
+              setAdvanceModalRider(updatedRider);
+            }
+            return res;
           }}
           onViewLedger={onViewLedger}
           hubSignature={hubSignature}
@@ -2270,6 +2276,7 @@ export const RidersTab: React.FC<Props> = ({
       {incentiveModalRider && (
         <RiderIncentiveModal
           rider={riders.find((r) => r.id === incentiveModalRider.id) || incentiveModalRider}
+          settlements={settlements}
           onClose={() => setIncentiveModalRider(null)}
           onSaveIncentive={async (rId, incData) => {
             if (onSaveIncentive) await onSaveIncentive(rId, incData);
@@ -2277,9 +2284,13 @@ export const RidersTab: React.FC<Props> = ({
             if (ref) setIncentiveModalRider(ref);
           }}
           onDeleteIncentive={async (rId, incId) => {
-            if (onDeleteIncentive) await onDeleteIncentive(rId, incId);
-            const ref = riders.find((r) => r.id === rId);
-            if (ref) setIncentiveModalRider(ref);
+            if (!onDeleteIncentive) return false;
+            const res = await onDeleteIncentive(rId, incId);
+            if (res !== false) {
+              const ref = riders.find((r) => r.id === rId);
+              if (ref) setIncentiveModalRider(ref);
+            }
+            return res;
           }}
           onViewLedger={onViewLedger}
           hubSignature={hubSignature}

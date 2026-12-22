@@ -66,6 +66,7 @@ import {
   permanentlyDeleteDeliveryFromFirestore,
   permanentlyDeleteRiderFromFirestore,
   permanentlyDeleteAdvanceFromFirestore,
+  permanentlyDeleteIncentiveFromFirestore,
   emptyAllTrashInFirestore,
   recoverRiderLedgerHistoryFromFirestore
 } from './services/firestoreSync';
@@ -558,6 +559,7 @@ function MainCourierApp() {
   const [isSecurityPinOpen, setIsSecurityPinOpen] = useState(false);
   const [securityPinAction, setSecurityPinAction] = useState<(() => void) | null>(null);
   const [securityPinDescription, setSecurityPinDescription] = useState<string>('');
+  const securityPinCancelRef = useRef<(() => void) | null>(null);
 
   // Autonomous Background Safety Sentinel:
   // 100% Background and Automatic (Zero user clicks, zero audits, zero refreshes needed).
@@ -603,18 +605,32 @@ function MainCourierApp() {
   };
 
   // Master Security PIN Protection Engine for High-Impact Financial Operations
-  const executeWithPinVerification = (action: () => void | Promise<void>, description: string): Promise<void> => {
-    return new Promise<void>((resolve) => {
+  const executeWithPinResult = (action: () => void | Promise<void>, description: string): Promise<boolean> => {
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      const done = (result: boolean) => {
+        if (settled) return;
+        settled = true;
+        securityPinCancelRef.current = null;
+        resolve(result);
+      };
+      securityPinCancelRef.current = () => done(false);
       setSecurityPinDescription(description);
       setSecurityPinAction(() => async () => {
         try {
           await Promise.resolve(action());
-        } finally {
-          resolve();
+          done(true);
+        } catch (err) {
+          console.error('PIN-protected action error:', err);
+          done(false);
         }
       });
       setIsSecurityPinOpen(true);
     });
+  };
+
+  const executeWithPinVerification = async (action: () => void | Promise<void>, description: string): Promise<void> => {
+    await executeWithPinResult(action, description);
   };
 
   const [isChangePinModalOpen, setIsChangePinModalOpen] = useState(false);
@@ -1806,12 +1822,14 @@ function MainCourierApp() {
       .map((r) => r.id);
 
     const expiredAdvances: Array<{ advanceId: string }> = [];
+    const expiredIncentives: Array<{ incentiveId: string }> = [];
     const ridersWithPrunedAdvances: Rider[] = [];
 
     const nextRiders = riders
       .filter((r) => !expiredRiderIds.includes(r.id))
       .map((r) => {
         const advs = r.advances || [];
+        const incs = r.incentives || [];
         let changed = false;
         const keptAdvs = advs.filter((adv) => {
           const isTrashed = Boolean(adv.isDeleted || adv.status === 'DELETED' || adv.status === 'RESET_ARCHIVED');
@@ -1822,15 +1840,29 @@ function MainCourierApp() {
           }
           return true;
         });
+        const keptIncs = incs.filter((inc) => {
+          const isTrashed = Boolean(inc.isDeleted || inc.status === 'DELETED' || inc.status === 'RESET_ARCHIVED');
+          if (isTrashed && isExpired(inc.deletedAt)) {
+            expiredIncentives.push({ incentiveId: inc.id });
+            changed = true;
+            return false;
+          }
+          return true;
+        });
         if (changed) {
-          const updatedR = { ...r, advances: keptAdvs };
+          const updatedR = { ...r, advances: keptAdvs, incentives: keptIncs };
           ridersWithPrunedAdvances.push(updatedR);
           return updatedR;
         }
         return r;
       });
 
-    if (expiredEntryIds.length === 0 && expiredRiderIds.length === 0 && expiredAdvances.length === 0) {
+    if (
+      expiredEntryIds.length === 0 &&
+      expiredRiderIds.length === 0 &&
+      expiredAdvances.length === 0 &&
+      expiredIncentives.length === 0
+    ) {
       return;
     }
 
@@ -1849,7 +1881,8 @@ function MainCourierApp() {
       expiredRiderIds,
       expiredAdvances,
       ridersWithPrunedAdvances,
-      ownerEmail
+      ownerEmail,
+      expiredIncentives
     ).catch((err) => {
       console.warn('30-day trash auto-purge background notice:', err);
     });
@@ -2319,11 +2352,12 @@ function MainCourierApp() {
     const targetRider = riders.find((r) => r.id === riderId);
     if (!targetRider) return;
 
+    const nowIso = new Date().toISOString();
     let restoredAmt = 0;
     const updatedAdvances = (targetRider.advances || []).map((adv) => {
       if (adv.id === advanceId) {
         restoredAmt = Number(adv.amount) || 0;
-        return { ...adv, isDeleted: false, deletedAt: undefined, status: 'UNPAID' };
+        return { ...adv, isDeleted: false, deletedAt: undefined, status: 'UNPAID', restoredAt: nowIso, updatedAt: nowIso };
       }
       return adv;
     });
@@ -2347,6 +2381,58 @@ function MainCourierApp() {
     }
     setToastMessage({
       text: 'अग्रिम भुगतान (Advance) सफलतापूर्वक बहाल हो गया!',
+      type: 'success',
+    });
+  };
+
+  // Restore Incentive from Trash
+  const handleRestoreIncentive = async (riderId: string, incentiveId: string) => {
+    const targetRider = riders.find((r) => r.id === riderId);
+    if (!targetRider) return;
+
+    const nowIso = new Date().toISOString();
+    const updatedIncentives = (targetRider.incentives || []).map((inc) =>
+      inc.id === incentiveId
+        ? { ...inc, isDeleted: false, deletedAt: undefined, status: 'UNPAID', restoredAt: nowIso, updatedAt: nowIso }
+        : inc
+    );
+    const finState = calculateRiderFinancialState(
+      targetRider.advances,
+      updatedIncentives,
+      settlements,
+      targetRider.id
+    );
+    const updatedRider: Rider = {
+      ...targetRider,
+      incentives: updatedIncentives,
+      totalAdvance: finState.netAdvance,
+      totalIncentive: finState.netIncentive,
+    };
+
+    const updatedRiders = riders.map((r) => (r.id === riderId ? updatedRider : r));
+    updateRiders(updatedRiders);
+
+    const ownerEmail = inspectedUser ? (inspectedUser.email || '') : (currentUser?.email || '');
+    if (targetUid) {
+      try {
+        await Promise.allSettled([
+          restoreIncentiveInFirestore(targetUid, incentiveId),
+          saveRiderToFirestore(targetUid, updatedRider, ownerEmail),
+          syncPublicRiderStatement(
+            updatedRider,
+            updatedRider.advances || [],
+            settlements,
+            entries,
+            userRateConfig.hubSignature || 'कूरियर डिलीवरी हब',
+            userRateConfig.hubSignature
+          ),
+        ]);
+      } catch (err) {
+        console.error('Error restoring incentive in Firestore', err);
+      }
+    }
+    setToastMessage({
+      text: 'इंसेंटिव एंट्री सफलतापूर्वक लेजर में बहाल हो गई!',
       type: 'success',
     });
   };
@@ -2413,14 +2499,38 @@ function MainCourierApp() {
     }
   };
 
-  // Empty Entire Trash Bin Immediately (Purge all trashed deliveries, riders, and advances)
+  // Permanent Delete Single Incentive from Trash Bin
+  const handlePermanentDeleteIncentive = async (riderId: string, incentiveId: string) => {
+    const targetRider = riders.find((r) => r.id === riderId);
+    if (!targetRider) return;
+    const prunedIncentives = (targetRider.incentives || []).filter((i) => i.id !== incentiveId);
+    const updatedRider: Rider = { ...targetRider, incentives: prunedIncentives };
+    const nextRiders = riders.map((r) => (r.id === riderId ? updatedRider : r));
+    updateRiders(nextRiders);
+    if (targetUid) {
+      const ownerEmail = inspectedUser ? (inspectedUser.email || '') : (currentUser?.email || '');
+      try {
+        await permanentlyDeleteIncentiveFromFirestore(targetUid, updatedRider, incentiveId, ownerEmail);
+      } catch (err: any) {
+        console.warn('Permanent delete incentive notice:', err);
+        setToastMessage({
+          text: 'इंसेंटिव रिकॉर्ड क्लाउड (Firebase) से हटाने में समस्या आई। कृपया पुनः प्रयास करें।',
+          type: 'error',
+        });
+        throw err;
+      }
+    }
+  };
+
+  // Empty Entire Trash Bin Immediately (Purge all trashed deliveries, riders, advances, and incentives)
   const handleEmptyTrash = async () => {
     const trashedEntryIds = entries.filter((e) => Boolean(e.isDeleted)).map((e) => e.id);
     const trashedRiderIds = riders.filter((r) => Boolean(r.isDeleted)).map((r) => r.id);
     const trashedAdvances: Array<{ advanceId: string }> = [];
+    const trashedIncentives: Array<{ incentiveId: string }> = [];
     const ridersWithPrunedAdvances: Rider[] = [];
 
-    // Collect deleted advances from ALL riders (including deleted riders!) BEFORE filtering deleted riders out
+    // Collect deleted advances & incentives from ALL riders (including deleted riders!) BEFORE filtering deleted riders out
     riders.forEach((r) => {
       (r.advances || []).forEach((adv) => {
         if (
@@ -2432,22 +2542,40 @@ function MainCourierApp() {
           trashedAdvances.push({ advanceId: adv.id });
         }
       });
+      (r.incentives || []).forEach((inc) => {
+        if (
+          r.isDeleted ||
+          inc.isDeleted ||
+          inc.status === 'DELETED' ||
+          inc.status === 'RESET_ARCHIVED'
+        ) {
+          trashedIncentives.push({ incentiveId: inc.id });
+        }
+      });
     });
 
     const nextRiders = riders
       .filter((r) => !r.isDeleted)
       .map((r) => {
         const advs = r.advances || [];
+        const incs = r.incentives || [];
         let changed = false;
-        const kept = advs.filter((adv) => {
+        const keptAdvs = advs.filter((adv) => {
           if (adv.isDeleted || adv.status === 'DELETED' || adv.status === 'RESET_ARCHIVED') {
             changed = true;
             return false;
           }
           return true;
         });
+        const keptIncs = incs.filter((inc) => {
+          if (inc.isDeleted || inc.status === 'DELETED' || inc.status === 'RESET_ARCHIVED') {
+            changed = true;
+            return false;
+          }
+          return true;
+        });
         if (changed) {
-          const updatedR = { ...r, advances: kept };
+          const updatedR = { ...r, advances: keptAdvs, incentives: keptIncs };
           ridersWithPrunedAdvances.push(updatedR);
           return updatedR;
         }
@@ -2470,7 +2598,8 @@ function MainCourierApp() {
           trashedRiderIds,
           trashedAdvances,
           ridersWithPrunedAdvances,
-          ownerEmail
+          ownerEmail,
+          trashedIncentives
         );
       } catch (err: any) {
         console.warn('Empty trash Firestore notice:', err);
@@ -2922,52 +3051,81 @@ function MainCourierApp() {
     });
   };
 
-  // Delete Rider Advance Entry - Protected by Master PIN
-  const handleDeleteRiderAdvance = async (updatedRider: Rider, advanceId: string): Promise<void> => {
-    return executeWithPinVerification(async () => {
-      const currentOwnerId = inspectedUser ? inspectedUser.uid : (currentUser?.uid || 'guest');
-      const currentOwnerEmail = inspectedUser ? (inspectedUser.email || '') : (currentUser?.email || '');
-
-      setRiders((prev) => {
-        const next = prev.map((r) => (r.id === updatedRider.id ? updatedRider : r));
-        saveRidersToStorage(next, targetUid);
-        return next;
+  // Instant soft-delete rider advance (0s UI removal + parallel background Firestore sync)
+  const performDeleteRiderAdvance = (updatedRider: Rider, advanceId: string): void => {
+    const currentOwnerEmail = inspectedUser ? (inspectedUser.email || '') : (currentUser?.email || '');
+    const cleanId = advanceId.replace(/^adv-/, '');
+    const targetPhone = String(updatedRider.phone || '').replace(/\D/g, '').slice(-10);
+    const nowIso = new Date().toISOString();
+    const extraUpdatedRiders: Rider[] = [];
+    if (targetPhone) {
+      riders.forEach((r) => {
+        if (r.id === updatedRider.id) return;
+        const rPhone = String(r.phone || '').replace(/\D/g, '').slice(-10);
+        if (rPhone !== targetPhone || !Array.isArray(r.advances)) return;
+        const hasMatch = r.advances.some((a) => a && (a.id === cleanId || a.id === advanceId || `adv-${a.id}` === advanceId));
+        if (!hasMatch) return;
+        const softDeleted = r.advances.map((a) =>
+          a && (a.id === cleanId || a.id === advanceId || `adv-${a.id}` === advanceId)
+            ? { ...a, isDeleted: true, deletedAt: nowIso, status: 'DELETED' }
+            : a
+        );
+        const finState = calculateRiderFinancialState(softDeleted, r.incentives, settlements, r.id);
+        extraUpdatedRiders.push({
+          ...r,
+          advances: softDeleted,
+          totalAdvance: finState.netAdvance,
+          totalIncentive: finState.netIncentive,
+        });
       });
+    }
+    const extraById = new Map(extraUpdatedRiders.map((r) => [r.id, r]));
 
-      // 1. Remove advance document from Firestore
-      try {
-        await deleteAdvanceFromFirestore(targetUid || '', advanceId);
-      } catch (err) {
-        console.warn('Error deleting advance from Firestore:', err);
-      }
+    setRiders((prev) => {
+      const next = prev.map((r) => {
+        if (r.id === updatedRider.id) return updatedRider;
+        return extraById.get(r.id) || r;
+      });
+      saveRidersToStorage(next, targetUid);
+      return next;
+    });
 
-      if (targetUid) {
-        try {
-          await saveRiderToFirestore(targetUid, updatedRider, currentOwnerEmail);
-        } catch (err) {
-          console.warn('Error updating rider after advance delete:', err);
-        }
-      } else {
-        setSyncStatus('local');
-      }
+    setToastMessage({
+      text: `एडवांस सुरक्षित रीसायकल बिन में स्थानांतरित कर दिया गया।`,
+      type: 'info',
+    });
 
-      try {
-        await syncPublicRiderStatement(
+    if (targetUid) {
+      setSyncStatus('syncing');
+      const tasks: Promise<unknown>[] = [
+        deleteAdvanceFromFirestore(targetUid, cleanId),
+        saveRiderToFirestore(targetUid, updatedRider, currentOwnerEmail),
+        ...extraUpdatedRiders.map((dup) => saveRiderToFirestore(targetUid, dup, currentOwnerEmail)),
+        syncPublicRiderStatement(
           updatedRider,
           updatedRider.advances || [],
           settlements,
           entries,
           userRateConfig.hubSignature || 'कूरियर डिलीवरी हब',
           userRateConfig.hubSignature
-        );
-      } catch (err) {
-        console.warn('Error syncing public statement:', err);
-      }
-
-      setToastMessage({
-        text: `एडवांस एंट्री सफलतापूर्वक हटाई गई।`,
-        type: 'info',
+        ),
+      ];
+      Promise.allSettled(tasks).then((results) => {
+        const anyFailed = results.some((r) => r.status === 'rejected');
+        if (anyFailed) {
+          console.warn('Background advance delete sync notice:', results);
+        }
+        setSyncStatus('synced');
       });
+    } else {
+      setSyncStatus('local');
+    }
+  };
+
+  // Delete Rider Advance Entry - Protected by Master PIN
+  const handleDeleteRiderAdvance = (updatedRider: Rider, advanceId: string): Promise<boolean> => {
+    return executeWithPinResult(() => {
+      performDeleteRiderAdvance(updatedRider, advanceId);
     }, 'राइडर का एडवांस हटाने के लिए 4-अंकों का मास्टर सुरक्षा पिन दर्ज करें:');
   };
 
@@ -3102,65 +3260,104 @@ function MainCourierApp() {
     });
   };
 
-  // Delete Rider Incentive Entry
-  const handleDeleteRiderIncentive = async (riderId: string, incentiveId: string) => {
+  // Instant soft-delete rider incentive (0s UI removal + Recycle Bin backup + parallel background Firestore sync)
+  const performDeleteRiderIncentive = (riderId: string, incentiveId: string): void => {
     const targetRider = riders.find((r) => r.id === riderId);
     if (!targetRider) return;
 
-    const remainingIncentives = (targetRider.incentives || []).filter((i) => i.id !== incentiveId);
+    const cleanId = incentiveId.replace(/^inc-/, '');
+    const nowIso = new Date().toISOString();
+    const currentOwnerEmail = inspectedUser ? (inspectedUser.email || '') : (currentUser?.email || '');
+    const targetPhone = String(targetRider.phone || '').replace(/\D/g, '').slice(-10);
+
+    const softDeletedIncentives = (targetRider.incentives || []).map((i) =>
+      i.id === cleanId || i.id === incentiveId || `inc-${i.id}` === incentiveId
+        ? { ...i, isDeleted: true, deletedAt: nowIso, status: 'DELETED' }
+        : i
+    );
     const finState = calculateRiderFinancialState(
       targetRider.advances,
-      remainingIncentives,
+      softDeletedIncentives,
       settlements,
       targetRider.id
     );
-    const newTotal = finState.netIncentive;
-
     const updatedRider: Rider = {
       ...targetRider,
       totalAdvance: finState.netAdvance,
-      totalIncentive: newTotal,
-      incentives: remainingIncentives,
+      totalIncentive: finState.netIncentive,
+      incentives: softDeletedIncentives,
     };
 
+    const extraUpdatedRiders: Rider[] = [];
+    if (targetPhone) {
+      riders.forEach((r) => {
+        if (r.id === updatedRider.id) return;
+        const rPhone = String(r.phone || '').replace(/\D/g, '').slice(-10);
+        if (rPhone !== targetPhone || !Array.isArray(r.incentives)) return;
+        const hasMatch = r.incentives.some((i) => i && (i.id === cleanId || i.id === incentiveId || `inc-${i.id}` === incentiveId));
+        if (!hasMatch) return;
+        const softDeleted = r.incentives.map((i) =>
+          i && (i.id === cleanId || i.id === incentiveId || `inc-${i.id}` === incentiveId)
+            ? { ...i, isDeleted: true, deletedAt: nowIso, status: 'DELETED' }
+            : i
+        );
+        const dupFin = calculateRiderFinancialState(r.advances, softDeleted, settlements, r.id);
+        extraUpdatedRiders.push({
+          ...r,
+          incentives: softDeleted,
+          totalAdvance: dupFin.netAdvance,
+          totalIncentive: dupFin.netIncentive,
+        });
+      });
+    }
+    const extraById = new Map(extraUpdatedRiders.map((r) => [r.id, r]));
+
     setRiders((prev) => {
-      const next = prev.map((r) => (r.id === updatedRider.id ? updatedRider : r));
+      const next = prev.map((r) => {
+        if (r.id === updatedRider.id) return updatedRider;
+        return extraById.get(r.id) || r;
+      });
       saveRidersToStorage(next, targetUid);
       return next;
     });
 
-    // Remove document from Firestore incentives collection
-    try {
-      await deleteIncentiveFromFirestore(targetUid || '', incentiveId);
-    } catch (err) {
-      console.warn('Error deleting incentive document from Firestore:', err);
-    }
-
-    if (targetUid) {
-      try {
-        await saveRiderToFirestore(targetUid, updatedRider, currentUser?.email || '');
-      } catch (err) {
-        console.warn('Error updating rider after deleting incentive:', err);
-      }
-    }
-
-    try {
-      await syncPublicRiderStatement(
-        updatedRider,
-        updatedRider.advances || [],
-        settlements,
-        entries,
-        userRateConfig.hubSignature || 'कूरियर डिलीवरी हब',
-        userRateConfig.hubSignature
-      );
-    } catch (err) {
-      console.warn('Error syncing statement:', err);
-    }
-
     setToastMessage({
-      text: 'इंसेंटिव रिकॉर्ड सफलतापूर्वक हटा दिया गया।',
+      text: 'इंसेंटिव सुरक्षित रीसायकल बिन में स्थानांतरित कर दिया गया।',
       type: 'info',
     });
+
+    if (targetUid) {
+      setSyncStatus('syncing');
+      const tasks: Promise<unknown>[] = [
+        deleteIncentiveFromFirestore(targetUid, cleanId),
+        saveRiderToFirestore(targetUid, updatedRider, currentOwnerEmail),
+        ...extraUpdatedRiders.map((dup) => saveRiderToFirestore(targetUid, dup, currentOwnerEmail)),
+        syncPublicRiderStatement(
+          updatedRider,
+          updatedRider.advances || [],
+          settlements,
+          entries,
+          userRateConfig.hubSignature || 'कूरियर डिलीवरी हब',
+          userRateConfig.hubSignature
+        ),
+      ];
+      Promise.allSettled(tasks).then((results) => {
+        const anyFailed = results.some((r) => r.status === 'rejected');
+        if (anyFailed) {
+          console.warn('Background incentive delete sync notice:', results);
+        }
+        setSyncStatus('synced');
+      });
+    } else {
+      setSyncStatus('local');
+    }
+  };
+
+  // Delete Rider Incentive Entry - Protected by Master PIN (Soft-delete to Recycle Bin)
+  const handleDeleteRiderIncentive = (riderId: string, incentiveId: string): Promise<boolean> => {
+    return executeWithPinResult(() => {
+      performDeleteRiderIncentive(riderId, incentiveId);
+    }, 'राइडर का इंसेंटिव हटाने के लिए 4-अंकों का मास्टर सुरक्षा पिन दर्ज करें:');
   };
 
   // Reset Rider Account (Clear all advances, incentives, and set balance to ₹0) - Protected by Master PIN
@@ -3367,12 +3564,16 @@ function MainCourierApp() {
     const delEnt = entries.filter((e) => Boolean(e.isDeleted)).length;
     const delRid = riders.filter((r) => Boolean(r.isDeleted)).length;
     let delAdv = 0;
+    let delInc = 0;
     riders.forEach((r) => {
       (r.advances || []).forEach((a) => {
         if (a.isDeleted || a.status === 'DELETED' || a.status === 'RESET_ARCHIVED') delAdv++;
       });
+      (r.incentives || []).forEach((i) => {
+        if (i.isDeleted || i.status === 'DELETED' || i.status === 'RESET_ARCHIVED') delInc++;
+      });
     });
-    return delEnt + delRid + delAdv;
+    return delEnt + delRid + delAdv + delInc;
   }, [entries, riders]);
 
   // KabiTech Solution SMS — Admin Identity, Hub Riders Directory & Always-On Notification Hook
@@ -4406,7 +4607,7 @@ function MainCourierApp() {
       {/* Mobile-First App Bottom Navigation Bar - Permanent Vibrant Colors */}
       <nav
         id="mobile-bottom-nav"
-        className="sm:hidden fixed bottom-0 left-0 right-0 z-50 bg-[#0b0f19]/95 backdrop-blur-2xl border-t border-slate-800 px-1.5 pt-1.5 pb-[max(env(safe-area-inset-bottom),10px)] shadow-2xl"
+        className="sm:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0b0f19]/95 backdrop-blur-2xl border-t border-slate-800 px-1.5 pt-1.5 pb-[max(env(safe-area-inset-bottom),10px)] shadow-2xl"
       >
         <div className="flex items-center justify-between gap-1 max-w-lg mx-auto">
           {/* 1. Daily Entry: Always Sky Blue / Cyan */}
@@ -4549,9 +4750,11 @@ function MainCourierApp() {
         onRestoreRider={handleRestoreRider}
         onRestoreEntry={handleRestoreEntry}
         onRestoreAdvance={handleRestoreAdvance}
+        onRestoreIncentive={handleRestoreIncentive}
         onPermanentDeleteEntry={handlePermanentDeleteEntry}
         onPermanentDeleteRider={handlePermanentDeleteRider}
         onPermanentDeleteAdvance={handlePermanentDeleteAdvance}
+        onPermanentDeleteIncentive={handlePermanentDeleteIncentive}
         onEmptyTrash={handleEmptyTrash}
       />
 
@@ -4590,12 +4793,18 @@ function MainCourierApp() {
         onClose={() => {
           setIsSecurityPinOpen(false);
           setSecurityPinAction(null);
+          if (securityPinCancelRef.current) {
+            securityPinCancelRef.current();
+          }
         }}
         onSuccess={() => {
           setIsSecurityPinOpen(false);
-          if (securityPinAction) {
-            securityPinAction();
-            setSecurityPinAction(null);
+          const pendingAction = securityPinAction;
+          setSecurityPinAction(null);
+          if (pendingAction) {
+            pendingAction();
+          } else if (securityPinCancelRef.current) {
+            securityPinCancelRef.current();
           }
         }}
         description={securityPinDescription}
@@ -4691,7 +4900,10 @@ function MainCourierApp() {
 
       {/* In-App Hisab Kitab Statement / Ledger Screen Overlay with sticky top Close/Back button */}
       {viewingLedgerRiderId && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-950 animate-in fade-in print:static print:overflow-visible print:bg-white print:p-0 print:m-0 print:h-auto print:w-auto">
+        <div
+          className="safe-fullscreen-root fixed inset-0 z-[60] overflow-y-auto bg-slate-950 animate-in fade-in print:static print:overflow-visible print:bg-white print:p-0 print:m-0 print:h-auto print:w-auto"
+          style={{ paddingBottom: 'max(1rem, env(safe-area-inset-bottom, 0px))' }}
+        >
           <RiderLedgerStatement
             riderId={viewingLedgerRiderId}
             initialStatement={inAppLedgerInitialStatement}
@@ -4753,7 +4965,7 @@ function MainCourierApp() {
             }}
             onDeleteAdvance={async (advId) => {
               const rider = riders.find((r) => r.id === viewingLedgerRiderId);
-              if (!rider) return;
+              if (!rider) return false;
 
               const cleanId = advId.replace(/^adv-/, '');
               const sourceList = rider.advances && rider.advances.length > 0
@@ -4772,11 +4984,15 @@ function MainCourierApp() {
               const activeInc = calculateActiveIncentiveTotal(rider.incentives, settlements, rider.id);
               const total = Math.max(0, activeAdv - activeInc);
               const updated: Rider = { ...rider, totalAdvance: total, advances: softDeletedList };
-              await handleDeleteRiderAdvance(updated, cleanId);
+              return executeWithPinResult(() => {
+                performDeleteRiderAdvance(updated, cleanId);
+              }, 'राइडर का एडवांस हटाने के लिए 4-अंकों का मास्टर सुरक्षा पिन दर्ज करें:');
             }}
             onDeleteIncentive={async (incId) => {
               const cleanId = incId.replace(/^inc-/, '');
-              await handleDeleteRiderIncentive(viewingLedgerRiderId, cleanId);
+              return executeWithPinResult(() => {
+                performDeleteRiderIncentive(viewingLedgerRiderId, cleanId);
+              }, 'राइडर का इंसेंटिव हटाने के लिए 4-अंकों का मास्टर सुरक्षा पिन दर्ज करें:');
             }}
             onEditIncentive={async (incId, updatedData) => {
               const cleanId = incId.replace(/^inc-/, '');
