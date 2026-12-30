@@ -340,11 +340,10 @@ export default defineConfig(({ command, mode }) => {
               },
             },
             {
-              // Public statements & rider ledger data: NetworkFirst
+              // Public statements only (Firestore has its own persistent cache & realtime listeners)
               urlPattern: ({ url }) =>
                 url.pathname.includes('/statement') ||
-                url.pathname.includes('/public_statements') ||
-                url.hostname.includes('firestore.googleapis.com'),
+                url.pathname.includes('/public_statements'),
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'pwa-ledger-data',

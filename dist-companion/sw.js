@@ -99,7 +99,7 @@ define(['./workbox-0f6cd090'], (function (workbox) { 'use strict';
     "revision": "3d08a186e9382e72f14f687e9063948e"
   }, {
     "url": "index.html",
-    "revision": "7f7bd51a025dd97409b5419e6e70d266"
+    "revision": "a5abbe180ebc82b241878110616eb82e"
   }, {
     "url": "icon.svg",
     "revision": "71ec083ef2733f3feaf10cff3875f9ce"
@@ -119,16 +119,19 @@ define(['./workbox-0f6cd090'], (function (workbox) { 'use strict';
     "url": "wasm/pdf-unlock-worker.js",
     "revision": "682da51cc8ccedc5246d12b8b1a7b24b"
   }, {
-    "url": "assets/web-JzJqh0oB.js",
+    "url": "assets/web-a86xrPWZ.js",
     "revision": null
   }, {
-    "url": "assets/web-D21W7sRm.js",
+    "url": "assets/web-DFFhiY6-.js",
     "revision": null
   }, {
-    "url": "assets/web-C4hD-eJB.js",
+    "url": "assets/web-Co_0nsNv.js",
     "revision": null
   }, {
-    "url": "assets/web-BFDttnOa.js",
+    "url": "assets/web-Br6iStP7.js",
+    "revision": null
+  }, {
+    "url": "assets/web-BKYzYt2l.js",
     "revision": null
   }, {
     "url": "assets/vendor-react-jrF7e2F0.js",
@@ -143,19 +146,22 @@ define(['./workbox-0f6cd090'], (function (workbox) { 'use strict';
     "url": "assets/purify.es-DedTAGkB.js",
     "revision": null
   }, {
-    "url": "assets/native-CA58h6hX.js",
+    "url": "assets/native-_kOW-VSz.js",
     "revision": null
   }, {
     "url": "assets/index.es-CsLtj_j5.js",
     "revision": null
   }, {
-    "url": "assets/index-D_I3rKcv.js",
+    "url": "assets/index-v9w8Z2dJ.css",
     "revision": null
   }, {
-    "url": "assets/index-BBLCPv2i.css",
+    "url": "assets/index-H2_dksWV.js",
     "revision": null
   }, {
-    "url": "assets/base-Bo50rK_2.js",
+    "url": "assets/index-CGU_e2ik.js",
+    "revision": null
+  }, {
+    "url": "assets/base-DUB21ALJ.js",
     "revision": null
   }, {
     "url": "admin-logo.svg",
@@ -218,7 +224,7 @@ define(['./workbox-0f6cd090'], (function (workbox) { 'use strict';
   }), 'GET');
   workbox.registerRoute(({
     url
-  }) => url.pathname.includes("/statement") || url.pathname.includes("/public_statements") || url.hostname.includes("firestore.googleapis.com"), new workbox.NetworkFirst({
+  }) => url.pathname.includes("/statement") || url.pathname.includes("/public_statements"), new workbox.NetworkFirst({
     "cacheName": "pwa-ledger-data",
     "networkTimeoutSeconds": 2.5,
     plugins: [new workbox.CacheableResponsePlugin({

@@ -1,20 +1,28 @@
 /**
- * Super-Powered In-App Live Cloud Sync & OTA Engine
- * Enables seamless in-app background update detection, manual 1-click feature sync,
- * and zero-reinstall updates without ever needing to re-download APKs.
- * 
+ * Super-Powered In-App Live Cloud Sync & Self-Hosted OTA Engine
+ *
+ * - On Web / PWA: Uses Service Worker skipWaiting + reload for seamless updates.
+ * - On Native Android APKs (Admin & COD Rider): Uses @capgo/capacitor-updater to
+ *   download self-hosted ZIP bundles from GitHub Releases and swap web assets
+ *   in-app WITHOUT requiring users to re-download or reinstall APKs.
+ * - Zero startup slowdown: Always boots from local assets first, calls
+ *   notifyAppReady() immediately to prevent rollback, and checks for updates
+ *   in the background after initial render.
+ *
  * STRICT RULES:
  * 1. The update banner ONLY shows if a genuine NEW build exists on the cloud.
  * 2. If user clicks (X), it dismisses ONLY FOR TODAY (that date).
  *    On the NEXT DAY, if still not updated, the banner appears again as a daily reminder!
- * 3. Once user clicks "⚡ 1-क्लिक अपडेट (Apply)" and update is applied,
- *    it is marked as applied and NEVER shows again for that version.
+ * 3. Once user clicks Apply and the update is applied, it is marked as applied
+ *    and NEVER shows again for that version.
  */
 
+import { Capacitor } from '@capacitor/core';
 import { doc, getDoc, onSnapshot, setDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { APP_VERSION } from '../utils/version';
 import { getTodayDateString } from '../utils/formatters';
+import { isRiderBuild } from '../utils/shareLink';
 import {
   safeLocalStorageSet,
   isFirestoreInternalAssertionOrQuotaError,
@@ -24,13 +32,33 @@ import {
 export const CURRENT_LOCAL_BUILD_TIME = 1794291636154;
 export const CURRENT_LOCAL_VERSION = APP_VERSION;
 
-type UpdateListener = (available: boolean, details?: { version?: string; releaseNotes?: string }) => void;
+const GITHUB_RELEASES_BASE = 'https://github.com/pawankabi/courier-rider-payout/releases/latest/download';
+const DEFAULT_UPDATE_MANIFEST_URL = `${GITHUB_RELEASES_BASE}/update-manifest.json`;
+const DEFAULT_ADMIN_BUNDLE_URL = `${GITHUB_RELEASES_BASE}/admin-bundle.zip`;
+const DEFAULT_RIDER_BUNDLE_URL = `${GITHUB_RELEASES_BASE}/rider-bundle.zip`;
+
+const OTA_APPLIED_VERSION_KEY = 'cp_ota_applied_version';
+const OTA_LAST_CHECK_KEY = 'cp_ota_last_check_ts';
+
+type UpdateListener = (
+  available: boolean,
+  details?: { version?: string; releaseNotes?: string; isNativeOta?: boolean }
+) => void;
+
+type ApplyProgressListener = (status: {
+  applying: boolean;
+  phase?: 'downloading' | 'applying' | 'done' | 'error';
+  message?: string;
+}) => void;
 
 export interface CloudVersionManifest {
   version: string;
+  versionCode?: number;
   buildTime: number;
   buildDate: string;
   releaseNotes?: string;
+  adminBundleUrl?: string;
+  riderBundleUrl?: string;
 }
 
 function parseSemver(v: string): number[] {
@@ -49,16 +77,44 @@ function isVersionHigher(v1: string, v2: string): boolean {
   return false;
 }
 
+function isNativeAndroidRuntime(): boolean {
+  try {
+    return Boolean(Capacitor.isNativePlatform && Capacitor.isNativePlatform());
+  } catch {
+    return false;
+  }
+}
+
+async function getNativeUpdaterPlugin(): Promise<any | null> {
+  if (!isNativeAndroidRuntime()) return null;
+  try {
+    if (!Capacitor.isPluginAvailable('CapacitorUpdater')) {
+      return null;
+    }
+    const mod = await import('@capgo/capacitor-updater');
+    return mod?.CapacitorUpdater || null;
+  } catch {
+    return null;
+  }
+}
+
 class LiveUpdateService {
   private updateAvailable = false;
   private latestManifest: CloudVersionManifest | null = null;
   private listeners: Set<UpdateListener> = new Set();
+  private progressListeners: Set<ApplyProgressListener> = new Set();
   private swRegistration: ServiceWorkerRegistration | null = null;
   private isChecking = false;
+  private isApplying = false;
   private lastCheckTime = 0;
 
   constructor() {
     if (typeof window !== 'undefined') {
+      // Immediately tell native updater the current bundle booted cleanly (prevents false rollback)
+      if (isNativeAndroidRuntime()) {
+        void this.notifyNativeAppReady();
+      }
+
       if ('serviceWorker' in navigator) {
         this.initServiceWorkerListener();
       }
@@ -83,11 +139,39 @@ class LiveUpdateService {
         );
       } catch {}
 
-      // Auto-check for updates after 2.5 seconds of startup, without blocking initial render
+      // Background auto-check after 3.5 seconds so startup & rider entry remain instant
       setTimeout(() => {
         this.checkForUpdate().catch(() => {});
-      }, 2500);
+      }, 3500);
     }
+  }
+
+  private async notifyNativeAppReady(): Promise<void> {
+    try {
+      const updater = await getNativeUpdaterPlugin();
+      if (updater && typeof updater.notifyAppReady === 'function') {
+        await updater.notifyAppReady();
+      }
+    } catch {
+      // Never block boot if updater plugin isn't present in an older APK
+    }
+  }
+
+  private emitProgress(status: {
+    applying: boolean;
+    phase?: 'downloading' | 'applying' | 'done' | 'error';
+    message?: string;
+  }) {
+    this.progressListeners.forEach((cb) => {
+      try {
+        cb(status);
+      } catch {}
+    });
+  }
+
+  public subscribeProgress(listener: ApplyProgressListener): () => void {
+    this.progressListeners.add(listener);
+    return () => this.progressListeners.delete(listener);
   }
 
   private initServiceWorkerListener() {
@@ -104,19 +188,19 @@ class LiveUpdateService {
 
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       // New service worker activated: reload smoothly
-      window.location.reload();
+      if (!isNativeAndroidRuntime()) {
+        window.location.reload();
+      }
     });
   }
 
   public setRegistration(reg: ServiceWorkerRegistration) {
     this.swRegistration = reg;
 
-    // Check if there is already a waiting worker
     if (reg.waiting) {
       this.notifyUpdateAvailable();
     }
 
-    // Listen for state changes on installing worker
     reg.addEventListener('updatefound', () => {
       const installingWorker = reg.installing;
       if (!installingWorker) return;
@@ -131,24 +215,39 @@ class LiveUpdateService {
     });
   }
 
+  private getEffectiveLocalVersion(): string {
+    try {
+      if (isNativeAndroidRuntime()) {
+        const otaApplied = localStorage.getItem(OTA_APPLIED_VERSION_KEY);
+        if (otaApplied && isVersionHigher(otaApplied, CURRENT_LOCAL_VERSION)) {
+          return otaApplied;
+        }
+      }
+    } catch {}
+    return CURRENT_LOCAL_VERSION;
+  }
+
   public handleManifestDiscovered(manifest: CloudVersionManifest, force = false) {
     if (typeof window === 'undefined') return;
 
     const todayDate = getTodayDateString();
     const dismissedDate = localStorage.getItem('cp_dismissed_update_date');
     const appliedVersion = localStorage.getItem('cp_applied_version');
+    const otaAppliedVersion = localStorage.getItem(OTA_APPLIED_VERSION_KEY);
 
-    // 1. If this exact version was already successfully applied, do not show banner
-    if (appliedVersion === manifest.version) {
+    // 1. If this exact version was already applied on this device, do not show banner
+    if (appliedVersion === manifest.version || otaAppliedVersion === manifest.version) {
       this.clearUpdateAvailable();
       return;
     }
 
-    // 2. Check if cloud has a newer semver or newer build than the currently compiled local code
-    const isNewer = isVersionHigher(manifest.version, CURRENT_LOCAL_VERSION) || manifest.buildTime > CURRENT_LOCAL_BUILD_TIME;
+    const effectiveLocalVersion = this.getEffectiveLocalVersion();
+    const isNewer =
+      isVersionHigher(manifest.version, effectiveLocalVersion) ||
+      (!isVersionHigher(effectiveLocalVersion, manifest.version) &&
+        manifest.buildTime > CURRENT_LOCAL_BUILD_TIME);
+
     if (isNewer) {
-      // 3. User Rule: If dismissed with 'X', hide ONLY for today (same calendar date).
-      // On the NEXT DAY, if still not updated, the banner appears again!
       if (!force && dismissedDate === todayDate) {
         this.clearUpdateAvailable();
         return;
@@ -165,10 +264,12 @@ class LiveUpdateService {
     if (manifest) {
       this.latestManifest = manifest;
     }
-    this.listeners.forEach((listener) => 
+    const isNativeOta = isNativeAndroidRuntime() && Capacitor.isPluginAvailable('CapacitorUpdater');
+    this.listeners.forEach((listener) =>
       listener(true, {
         version: manifest?.version || this.latestManifest?.version || 'Latest',
-        releaseNotes: manifest?.releaseNotes || this.latestManifest?.releaseNotes
+        releaseNotes: manifest?.releaseNotes || this.latestManifest?.releaseNotes,
+        isNativeOta,
       })
     );
   }
@@ -180,10 +281,10 @@ class LiveUpdateService {
 
   public subscribe(listener: UpdateListener): () => void {
     this.listeners.add(listener);
-    // Call immediately with current state
     listener(this.updateAvailable, {
       version: this.latestManifest?.version,
-      releaseNotes: this.latestManifest?.releaseNotes
+      releaseNotes: this.latestManifest?.releaseNotes,
+      isNativeOta: isNativeAndroidRuntime() && Capacitor.isPluginAvailable('CapacitorUpdater'),
     });
     return () => this.listeners.delete(listener);
   }
@@ -196,11 +297,6 @@ class LiveUpdateService {
     return this.latestManifest;
   }
 
-  /**
-   * Dismiss the update banner for TODAY ONLY:
-   * Saves today's date (YYYY-MM-DD) so it won't badger the user for the rest of today.
-   * On the NEXT DAY, it will automatically show up again until the user applies the update!
-   */
   public dismissUpdate() {
     this.updateAvailable = false;
     this.clearUpdateAvailable();
@@ -210,25 +306,45 @@ class LiveUpdateService {
     } catch {}
   }
 
+  private async fetchGithubReleaseManifest(now: number): Promise<CloudVersionManifest | null> {
+    try {
+      const res = await fetch(`${DEFAULT_UPDATE_MANIFEST_URL}?_t=${now}`, {
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (data && typeof data.version === 'string' && typeof data.buildTime === 'number') {
+        return data as CloudVersionManifest;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
   /**
-   * Comprehensive OTA Cloud Update Check:
-   * 1. Direct Firebase Firestore probe (works 100% across native Android APKs & web)
-   * 2. Direct Cloud Run Version Manifest Probe
-   * 3. ServiceWorker registration check
-   * Resolves to true ONLY if a newer build exists on cloud.
+   * Non-blocking OTA Cloud Update Check:
+   * 1. On native Android: Checks Firestore app_updates/latest AND GitHub Releases update-manifest.json
+   *    (prefers whichever has a newer version / includes bundle ZIP URLs).
+   * 2. On Web/PWA: Checks Firestore app_updates/latest and falls back to /version.json.
    */
   public async checkForUpdate(force = false): Promise<boolean> {
     const now = Date.now();
     if (!force && this.isChecking) return this.updateAvailable;
-    if (!force && now - this.lastCheckTime < 8000) return this.updateAvailable; // Throttle 8s
+    if (!force && now - this.lastCheckTime < 8000) return this.updateAvailable;
 
     this.isChecking = true;
     this.lastCheckTime = now;
+    try {
+      safeLocalStorageSet(OTA_LAST_CHECK_KEY, String(now));
+    } catch {}
 
     try {
       let cloudManifest: CloudVersionManifest | null = null;
 
-      // Probe A: Direct Firebase Firestore (Fastest & 100% reliable on native Android)
+      // Probe A: Direct Firebase Firestore (Fastest realtime metadata)
       try {
         const snap = await getDoc(doc(db, 'app_updates', 'latest'));
         if (snap.exists()) {
@@ -239,28 +355,38 @@ class LiveUpdateService {
         }
       } catch {}
 
-      // Probe B: HTTP Version.json fallback
-      if (!cloudManifest) {
-        const targetUrls = [
-          `/version.json?_t=${now}`
-        ];
-
-        for (const url of targetUrls) {
-          try {
-            const res = await fetch(url, {
-              cache: 'no-store',
-              headers: { 'Accept': 'application/json' },
-              signal: AbortSignal.timeout(4000)
-            });
-            if (res.ok) {
-              const data = await res.json();
-              if (data && typeof data.buildTime === 'number') {
-                cloudManifest = data as CloudVersionManifest;
-                break;
-              }
-            }
-          } catch {}
+      // Probe B: On native Android APKs, also check GitHub Releases update-manifest.json
+      // to pick up live ZIP bundle URLs published automatically by GitHub Actions.
+      if (isNativeAndroidRuntime()) {
+        const ghManifest = await this.fetchGithubReleaseManifest(now);
+        if (ghManifest) {
+          if (
+            !cloudManifest ||
+            isVersionHigher(ghManifest.version, cloudManifest.version) ||
+            (!isVersionHigher(cloudManifest.version, ghManifest.version) &&
+              Boolean(ghManifest.adminBundleUrl || ghManifest.riderBundleUrl))
+          ) {
+            cloudManifest = {
+              ...(cloudManifest || {}),
+              ...ghManifest,
+            };
+          }
         }
+      } else if (!cloudManifest) {
+        // Probe C: Web / PWA local version.json fallback
+        try {
+          const res = await fetch(`/version.json?_t=${now}`, {
+            cache: 'no-store',
+            headers: { Accept: 'application/json' },
+            signal: AbortSignal.timeout(4000),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data && typeof data.buildTime === 'number') {
+              cloudManifest = data as CloudVersionManifest;
+            }
+          }
+        } catch {}
       }
 
       if (cloudManifest) {
@@ -279,35 +405,105 @@ class LiveUpdateService {
   }
 
   /**
-   * Applies update immediately:
-   * 1. Marks current version as applied in localStorage so banner never shows again for this version.
-   * 2. Clears today's dismissal date.
-   * 3. Clears the update banner immediately from the UI.
-   * 4. Triggers Service Worker skip waiting & cache reload.
+   * Resolves the correct self-hosted OTA bundle ZIP URL for the current app flavor.
    */
-  public applyUpdate() {
-    const targetBuildTime = this.latestManifest ? this.latestManifest.buildTime : CURRENT_LOCAL_BUILD_TIME;
-    const targetVersion = this.latestManifest ? this.latestManifest.version : CURRENT_LOCAL_VERSION;
+  private resolveNativeBundleUrl(manifest: CloudVersionManifest | null): string {
+    if (isRiderBuild()) {
+      return manifest?.riderBundleUrl || DEFAULT_RIDER_BUNDLE_URL;
+    }
+    return manifest?.adminBundleUrl || DEFAULT_ADMIN_BUNDLE_URL;
+  }
 
-    try {
-      safeLocalStorageSet('cp_active_build_time', String(targetBuildTime));
-      safeLocalStorageSet('cp_active_version', targetVersion);
-      safeLocalStorageSet('cp_applied_version', targetVersion);
-      localStorage.removeItem('cp_dismissed_update_date');
-      safeLocalStorageSet('cp_streamed_live', 'true');
-    } catch {}
+  /**
+   * Applies update immediately:
+   * - On Native Android APKs with @capgo/capacitor-updater:
+   *   Downloads the flavor-specific ZIP bundle from GitHub Releases and swaps it live in-app.
+   *   If offline / bundle missing / older APK without plugin, falls back gracefully to in-app reload.
+   * - On Web / PWA:
+   *   Triggers Service Worker SKIP_WAITING & reloads smoothly.
+   */
+  public async applyUpdate(): Promise<void> {
+    if (this.isApplying) return;
+    this.isApplying = true;
 
-    // Immediately remove banner from the UI so it never lingers
+    const manifest = this.latestManifest;
+    const targetBuildTime = manifest ? manifest.buildTime : CURRENT_LOCAL_BUILD_TIME;
+    const targetVersion = manifest ? manifest.version : CURRENT_LOCAL_VERSION;
+
+    // Immediately hide banner so UI responds instantaneously
     this.clearUpdateAvailable();
 
-    if (this.swRegistration && this.swRegistration.waiting) {
-      this.swRegistration.waiting.postMessage({ type: 'SKIP_WAITING' });
-    }
+    try {
+      // Native Android OTA ZIP Bundle Swap
+      if (isNativeAndroidRuntime()) {
+        const updater = await getNativeUpdaterPlugin();
+        if (updater && typeof updater.download === 'function' && typeof updater.set === 'function') {
+          const bundleUrl = this.resolveNativeBundleUrl(manifest);
+          const bundleVersion = targetVersion.replace(/^v/i, '').trim();
 
-    // In native Android Capacitor WebView and Web/PWA, reload cleanly in-app
-    setTimeout(() => {
-      window.location.reload();
-    }, 250);
+          try {
+            this.emitProgress({
+              applying: true,
+              phase: 'downloading',
+              message: `लाइव अपडेट v${bundleVersion} डाउनलोड हो रहा है...`,
+            });
+
+            const bundle = await updater.download({
+              url: bundleUrl,
+              version: bundleVersion,
+            });
+
+            if (bundle && bundle.id) {
+              this.emitProgress({
+                applying: true,
+                phase: 'applying',
+                message: `लाइव अपडेट v${bundleVersion} लागू हो रहा है...`,
+              });
+
+              safeLocalStorageSet('cp_active_build_time', String(targetBuildTime));
+              safeLocalStorageSet('cp_active_version', targetVersion);
+              safeLocalStorageSet('cp_applied_version', targetVersion);
+              safeLocalStorageSet(OTA_APPLIED_VERSION_KEY, targetVersion);
+              localStorage.removeItem('cp_dismissed_update_date');
+              safeLocalStorageSet('cp_streamed_live', 'true');
+
+              await updater.set(bundle);
+              this.emitProgress({ applying: false, phase: 'done' });
+              return;
+            }
+          } catch (otaErr) {
+            console.warn('Native OTA bundle download/apply fallback:', otaErr);
+            this.emitProgress({
+              applying: false,
+              phase: 'error',
+              message: 'नया लाइव बंडल अभी उपलब्ध नहीं है, कृपया थोड़ा बाद में प्रयास करें।',
+            });
+            // Do not falsely mark as applied if native download failed
+            this.isApplying = false;
+            return;
+          }
+        }
+      }
+
+      // Web / PWA or legacy APK without native updater plugin
+      try {
+        safeLocalStorageSet('cp_active_build_time', String(targetBuildTime));
+        safeLocalStorageSet('cp_active_version', targetVersion);
+        safeLocalStorageSet('cp_applied_version', targetVersion);
+        localStorage.removeItem('cp_dismissed_update_date');
+        safeLocalStorageSet('cp_streamed_live', 'true');
+      } catch {}
+
+      if (this.swRegistration && this.swRegistration.waiting) {
+        this.swRegistration.waiting.postMessage({ type: 'SKIP_WAITING' });
+      }
+
+      setTimeout(() => {
+        window.location.reload();
+      }, 250);
+    } finally {
+      this.isApplying = false;
+    }
   }
 }
 
@@ -335,7 +531,9 @@ export async function syncLatestManifestToFirestore(): Promise<void> {
       version: APP_VERSION,
       buildTime: CURRENT_LOCAL_BUILD_TIME,
       buildDate: getTodayDateString(),
-      releaseNotes: `v${APP_VERSION} - Safe Accounting, Auto-Purge Trash Bin (30 Days), COD Ledger Sync & Security Updates`,
+      releaseNotes: `v${APP_VERSION} - Fast Parallel COD Sync, Offline Retry Queue & Self-Hosted Live OTA Updates`,
+      adminBundleUrl: DEFAULT_ADMIN_BUNDLE_URL,
+      riderBundleUrl: DEFAULT_RIDER_BUNDLE_URL,
       updatedAt: new Date().toISOString(),
     };
     await setDoc(latestRef, updateData, { merge: true });

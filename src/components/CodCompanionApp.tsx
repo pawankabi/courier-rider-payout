@@ -76,6 +76,8 @@ import {
   enqueuePendingCodLedgerTransfer,
   getPendingCodLedgerTransfers,
   removePendingCodLedgerTransfer,
+  flushPendingCodSheetEntries,
+  getPendingCodSheetEntries,
   withTransientAckTimeout,
   hasRealRecordedCodData,
   hasNonZeroCodFinancialData,
@@ -381,7 +383,15 @@ export function CodCompanionApp({ onBackToMainApp, initialPhone }: CodCompanionA
       setIsLiveUpdateAvailable(available);
       if (details) setUpdateDetails(details);
     });
-    return () => unsubscribe();
+    const unsubscribeProgress = liveUpdateService.subscribeProgress((status) => {
+      if (status.message) {
+        showToast(status.message, status.phase === 'error' ? 'error' : 'info');
+      }
+    });
+    return () => {
+      unsubscribe();
+      unsubscribeProgress();
+    };
   }, []);
 
   const handleManualCloudSync = async () => {
@@ -454,10 +464,14 @@ export function CodCompanionApp({ onBackToMainApp, initialPhone }: CodCompanionA
       if (isCompanionFlushingRef.current) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       const pending = getPendingCodLedgerTransfers(authenticatedHubId);
-      if (pending.length === 0) return;
+      const pendingSheets = getPendingCodSheetEntries(authenticatedHubId);
+      if (pending.length === 0 && pendingSheets.length === 0) return;
 
       isCompanionFlushingRef.current = true;
       try {
+        if (pendingSheets.length > 0) {
+          await flushPendingCodSheetEntries(authenticatedHubId);
+        }
         for (const item of pending) {
           try {
             if (item.kind === 'advance') {
@@ -605,10 +619,13 @@ export function CodCompanionApp({ onBackToMainApp, initialPhone }: CodCompanionA
       }
     };
     const retryInterval = setInterval(() => {
-      if (getPendingCodLedgerTransfers(authenticatedHubId).length > 0) {
+      if (
+        getPendingCodLedgerTransfers(authenticatedHubId).length > 0 ||
+        getPendingCodSheetEntries(authenticatedHubId).length > 0
+      ) {
         void flushPendingQueue();
       }
-    }, 10000);
+    }, 8000);
     const handleOffline = () => setIsRealtimeConnected(false);
 
     window.addEventListener('online', handleOnline);
@@ -1327,16 +1344,25 @@ export function CodCompanionApp({ onBackToMainApp, initialPhone }: CodCompanionA
       : balance > 0 
       ? `बकाया: ${formatINR(balance)}` 
       : `अतिरिक्त जमा: ${formatINR(Math.abs(balance))}`;
-    showToast(`✅ ${editingEntry.riderName} की एंट्री दर्ज! ${balMsg} (0s लाइव सिंक)`, 'success');
+    showToast(`💾 ${editingEntry.riderName} की एंट्री सेव हुई — एडमिन ऐप में लाइव सिंक हो रहा है...`, 'info');
 
-    // 2. Direct Firestore Write and Background Sync
+    // 2. Direct Parallel Firestore Write and Verified Live Sync Feedback
     try {
-      await updateSingleRiderEntryInSheet(selectedDate, updated, {
+      const syncResult = await updateSingleRiderEntryInSheet(selectedDate, updated, {
         name: authUser.name,
         role: authUser.role,
       }, currentHubId);
+      if (syncResult?.synced && !syncResult?.queued) {
+        showToast(`✅ ${editingEntry.riderName} की एंट्री लाइव सेव हो गई! ${balMsg}`, 'success');
+      } else if (syncResult?.synced && syncResult?.queued) {
+        showToast(`✅ ${editingEntry.riderName} की एंट्री लाइव सेव! ${balMsg} (पूर्ण सिंक जारी)`, 'success');
+      } else if (syncResult?.queued) {
+        showToast(`⏳ ऑफलाइन सेव (${editingEntry.riderName}) — इंटरनेट आते ही एडमिन ऐप में सिंक होगी`, 'info');
+      } else {
+        showToast(`⚠️ सिंक की स्थिति जांचें (${editingEntry.riderName}) — ऑफलाइन डेटा सुरक्षित है।`, 'info');
+      }
     } catch {
-      showToast('⚠️ बैकग्राउंड सिंक में विलंब, ऑफलाइन डेटा सुरक्षित है।', 'info');
+      showToast(`⏳ ऑफलाइन सेव (${editingEntry.riderName}) — इंटरनेट आते ही एडमिन ऐप में सिंक होगी`, 'info');
     } finally {
       setIsSavingEntry(false);
     }

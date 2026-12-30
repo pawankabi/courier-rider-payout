@@ -47,8 +47,15 @@ const adminCapConfig = {
     allowNavigation: [
       '*.firebaseapp.com',
       '*.googleapis.com',
-      '*.razorpay.com'
+      '*.razorpay.com',
+      'github.com',
+      'objects.githubusercontent.com'
     ]
+  },
+  plugins: {
+    CapacitorUpdater: {
+      autoUpdate: false
+    }
   }
 };
 fs.writeFileSync(path.join('android', 'app', 'src', 'admin', 'assets', 'capacitor.config.json'), JSON.stringify(adminCapConfig, null, 2));
@@ -84,8 +91,15 @@ const riderCapConfig = {
     allowNavigation: [
       '*.firebaseapp.com',
       '*.googleapis.com',
-      '*.razorpay.com'
+      '*.razorpay.com',
+      'github.com',
+      'objects.githubusercontent.com'
     ]
+  },
+  plugins: {
+    CapacitorUpdater: {
+      autoUpdate: false
+    }
   }
 };
 fs.writeFileSync(path.join('android', 'app', 'src', 'rider', 'assets', 'capacitor.config.json'), JSON.stringify(riderCapConfig, null, 2));

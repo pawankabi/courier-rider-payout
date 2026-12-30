@@ -18,8 +18,15 @@ const config: CapacitorConfig = {
       'ais-dev-2ld7nak662g7pg4ixrragv-515426382523.asia-east1.run.app',
       '*.run.app',
       '*.firebaseapp.com',
-      '*.googleapis.com'
+      '*.googleapis.com',
+      'github.com',
+      'objects.githubusercontent.com'
     ]
+  },
+  plugins: {
+    CapacitorUpdater: {
+      autoUpdate: false
+    }
   }
 };
 

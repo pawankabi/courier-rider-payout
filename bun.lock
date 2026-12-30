@@ -12,6 +12,7 @@
         "@capacitor/core": "^8.5.2",
         "@capacitor/filesystem": "^8.1.4",
         "@capacitor/share": "^8.0.3",
+        "@capgo/capacitor-updater": "8.54.11",
         "@google/genai": "^2.4.0",
         "@neslinesli93/qpdf-wasm": "^0.3.1",
         "@tailwindcss/vite": "^4.1.14",
@@ -252,6 +253,8 @@
     "@capacitor/share": ["@capacitor/share@8.0.3", "", { "peerDependencies": { "@capacitor/core": ">=8.0.0" } }, "sha512-gnvZBV1NPu2B8vd1UKncR56G15ueHd0aZLqgDov++t3SmTBG9Q0VrAZ1VnHn5stxlmglVaTb4RwopMgbpLzroA=="],
 
     "@capacitor/synapse": ["@capacitor/synapse@1.0.4", "", {}, "sha512-/C1FUo8/OkKuAT4nCIu/34ny9siNHr9qtFezu4kxm6GY1wNFxrCFWjfYx5C1tUhVGz3fxBABegupkpjXvjCHrw=="],
+
+    "@capgo/capacitor-updater": ["@capgo/capacitor-updater@8.54.11", "", { "peerDependencies": { "@capacitor/core": "^8.0.0" } }, "sha512-YUojx38b8z/pVtrKzOOPwAZDTIAcrF37iNBTM5p8mgS5dJAFAy6fNoiZCSUMbOkH4wMYj5RxobwmCefn8Ko5cg=="],
 
     "@emnapi/runtime": ["@emnapi/runtime@1.11.3", "", { "dependencies": { "tslib": "^2.4.0" } }, "sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA=="],
 

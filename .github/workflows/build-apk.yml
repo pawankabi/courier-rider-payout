@@ -107,6 +107,38 @@ jobs:
           echo "version_code=$VERSION_CODE" >> $GITHUB_OUTPUT
           echo "Building Release APKs for Version: v$VERSION_NAME (Code: $VERSION_CODE)"
 
+      - name: Package Self-Hosted OTA Live Update Bundles (Admin & Rider)
+        run: |
+          echo "📦 Packaging flat-root OTA ZIP bundles for @capgo/capacitor-updater..."
+          (cd android/app/src/admin/assets/public && zip -rq "$GITHUB_WORKSPACE/admin-bundle.zip" .)
+          (cd android/app/src/rider/assets/public && zip -rq "$GITHUB_WORKSPACE/rider-bundle.zip" .)
+          unzip -l admin-bundle.zip | grep -q " index.html$" || (echo "❌ admin-bundle.zip missing root index.html!" && exit 1)
+          unzip -l rider-bundle.zip | grep -q " index.html$" || (echo "❌ rider-bundle.zip missing root index.html!" && exit 1)
+          node -e '
+            const fs = require("fs");
+            const version = process.env.VERSION_NAME;
+            const versionCode = Number(process.env.VERSION_CODE) || 0;
+            const buildTime = Date.now();
+            const buildDate = new Date(buildTime).toISOString().slice(0, 10);
+            const base = "https://github.com/pawankabi/courier-rider-payout/releases/latest/download";
+            const manifest = {
+              version,
+              versionCode,
+              buildTime,
+              buildDate,
+              releaseNotes: `v${version} - Fast Live COD Sync & In-App OTA Update`,
+              adminBundleUrl: `${base}/admin-bundle.zip`,
+              riderBundleUrl: `${base}/rider-bundle.zip`,
+              updatedAt: new Date(buildTime).toISOString(),
+            };
+            fs.writeFileSync("update-manifest.json", JSON.stringify(manifest, null, 2));
+            console.log("✅ Generated update-manifest.json:", manifest);
+          '
+          ls -lh admin-bundle.zip rider-bundle.zip update-manifest.json
+        env:
+          VERSION_NAME: ${{ steps.get_version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.get_version.outputs.version_code }}
+
       - name: Ensure Gradle Wrapper & Variables Exist
         run: |
           mkdir -p android/gradle/wrapper
@@ -224,5 +256,8 @@ jobs:
             Admin-Payout-Release.apk
             Admin-Payout-PlayStore.aab
             COD-Entry-Rider-Release.apk
+            admin-bundle.zip
+            rider-bundle.zip
+            update-manifest.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -684,7 +684,18 @@ function MainCourierApp() {
     const unsubscribe = liveUpdateService.subscribe((available) => {
       setIsLiveUpdateAvailable(available);
     });
-    return unsubscribe;
+    const unsubscribeProgress = liveUpdateService.subscribeProgress((status) => {
+      if (status.message) {
+        setToastMessage({
+          text: status.message,
+          type: status.phase === 'error' ? 'error' : 'info',
+        });
+      }
+    });
+    return () => {
+      unsubscribe();
+      unsubscribeProgress();
+    };
   }, []);
 
   const handleManualCheckLiveUpdate = async () => {

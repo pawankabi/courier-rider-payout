@@ -3191,21 +3191,120 @@ export function subscribeToDailyCodSheet(
   }
 }
 
+export interface CodEntrySyncResult {
+  synced: boolean;
+  queued: boolean;
+  error?: string;
+}
+
+export interface PendingCodSheetEntry {
+  key: string; // `${hubId}_${date}_${riderId}`
+  hubId: string;
+  date: string;
+  entry: CodDailyEntry;
+  changedBy: { name: string; role: CodStaffRole | 'owner' };
+  auditLog?: CodAuditLog;
+  queuedAt: number;
+}
+
+function getPendingSheetEntriesKey(hubId: string): string {
+  return `cp_cod_pending_sheet_entries_${(hubId || 'default').trim()}`;
+}
+
+export function getPendingCodSheetEntries(hubId: string): PendingCodSheetEntry[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(getPendingSheetEntriesKey(hubId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function enqueuePendingCodSheetEntry(item: PendingCodSheetEntry): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const existing = getPendingCodSheetEntries(item.hubId);
+    const filtered = existing.filter((x) => x.key !== item.key);
+    filtered.push(item);
+    safeLocalStorageSet(
+      getPendingSheetEntriesKey(item.hubId),
+      JSON.stringify(filtered.slice(-100)),
+      item.hubId
+    );
+  } catch {}
+}
+
+export function removePendingCodSheetEntry(hubId: string, key: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const existing = getPendingCodSheetEntries(hubId);
+    const next = existing.filter((x) => x.key !== key);
+    safeLocalStorageSet(getPendingSheetEntriesKey(hubId), JSON.stringify(next), hubId);
+  } catch {}
+}
+
+let isFlushingSheetEntries = false;
+
+export async function flushPendingCodSheetEntries(hubId: string): Promise<number> {
+  const effectiveHubId = (hubId || getActiveCompanionHubId() || '').trim();
+  if (!effectiveHubId || !db || effectiveHubId === 'guest' || effectiveHubId === 'super_admin_hub') {
+    return 0;
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return 0;
+  if (isFlushingSheetEntries) return 0;
+
+  const pending = getPendingCodSheetEntries(effectiveHubId);
+  if (pending.length === 0) return 0;
+
+  isFlushingSheetEntries = true;
+  let flushedCount = 0;
+  try {
+    for (const item of pending) {
+      try {
+        const res = await updateSingleRiderEntryInSheet(
+          item.date,
+          item.entry,
+          item.changedBy,
+          effectiveHubId,
+          { fromRetryQueue: true }
+        );
+        if (res.synced && !res.queued) {
+          removePendingCodSheetEntry(effectiveHubId, item.key);
+          flushedCount += 1;
+        }
+      } catch {
+        // Keep item queued for next retry
+      }
+    }
+  } finally {
+    isFlushingSheetEntries = false;
+  }
+  return flushedCount;
+}
+
 /**
  * 8. Zero-Second Real-Time Update for Single Rider Row in daily_cod_sheets (Strictly Isolated to hubs/${effectiveHubId}/daily_cod_sheets/${date})
+ * Runs direct rider_entries write and parent daily_cod_sheets write in PARALLEL for instant (<1s) Admin visibility.
+ * Mirrors & audit logs execute non-blockingly after primary write succeeds.
+ * On offline/timeout, persists the entry in a protected hub-scoped retry queue so ZERO entries are ever lost.
  */
 export async function updateSingleRiderEntryInSheet(
   date: string,
   updatedEntry: CodDailyEntry,
   changedBy: { name: string; role: CodStaffRole | 'owner' },
-  hubId?: string
-): Promise<void> {
+  hubId?: string,
+  options?: { fromRetryQueue?: boolean }
+): Promise<CodEntrySyncResult> {
   const targetDate = date || getTodayDateString();
   const effectiveHubId = (hubId || getActiveCompanionHubId() || '').trim();
   if (!effectiveHubId) {
     throw new Error('हब की पहचान नहीं हो सकी। कृपया पुनः लॉगिन करें।');
   }
   const localCacheKey = `cp_cod_sheet_${effectiveHubId}_${targetDate}`;
+  const pendingKey = `${effectiveHubId}_${targetDate}_${updatedEntry.riderId || updatedEntry.riderPhone || 'row'}`;
 
   // Re-calculate totals
   const totalCod = (Number(updatedEntry.company1Amount) || 0) + (Number(updatedEntry.company2Amount) || 0);
@@ -3217,7 +3316,7 @@ export async function updateSingleRiderEntryInSheet(
     totalCod,
     totalDeposit,
     balance,
-    updatedAt: new Date().toISOString(),
+    updatedAt: options?.fromRetryQueue ? (updatedEntry.updatedAt || new Date().toISOString()) : new Date().toISOString(),
     updatedBy: changedBy.name,
   };
 
@@ -3282,30 +3381,46 @@ export async function updateSingleRiderEntryInSheet(
     notes: finalizedEntry.notes || `Updated by ${changedBy.name} (${changedBy.role})`,
   };
 
-  try {
-    const localAuditKey = `cp_cod_audit_logs_${effectiveHubId}`;
-    const rawAudit = localStorage.getItem(localAuditKey);
-    const existingLogs: CodAuditLog[] = rawAudit ? JSON.parse(rawAudit) : [];
-    safeLocalStorageSet(localAuditKey, JSON.stringify([auditLog, ...existingLogs].slice(0, 50)), effectiveHubId);
-  } catch {}
-
-  // 3. Commit immediately to Firestore (Strictly hub-scoped)
-  if (db && effectiveHubId !== 'guest' && effectiveHubId !== 'super_admin_hub') {
+  if (!options?.fromRetryQueue) {
     try {
-      if (finalizedEntry.riderId) {
-        try {
-          const riderDocRef = doc(db, 'hubs', effectiveHubId, 'daily_cod_sheets', targetDate, 'rider_entries', finalizedEntry.riderId);
-          await setDoc(riderDocRef, cleanForFirestore(finalizedEntry), { merge: true });
-        } catch (subErr) {
-          console.warn('Direct rider_entries doc write notice:', subErr);
-        }
-      }
+      const localAuditKey = `cp_cod_audit_logs_${effectiveHubId}`;
+      const rawAudit = localStorage.getItem(localAuditKey);
+      const existingLogs: CodAuditLog[] = rawAudit ? JSON.parse(rawAudit) : [];
+      safeLocalStorageSet(localAuditKey, JSON.stringify([auditLog, ...existingLogs].slice(0, 50)), effectiveHubId);
+    } catch {}
+  }
 
-      const targetDocRef = doc(db, 'hubs', effectiveHubId, 'daily_cod_sheets', targetDate);
-      let payloadToSave: any = null;
+  // 3. Commit immediately to Firestore in PARALLEL (Strictly hub-scoped)
+  if (!db || effectiveHubId === 'guest' || effectiveHubId === 'super_admin_hub') {
+    return { synced: false, queued: false };
+  }
 
-      try {
-        await runTransaction(db, async (transaction) => {
+  const firestoreDb = db;
+  const cleanedEntry = cleanForFirestore(finalizedEntry);
+  const targetDocRef = doc(firestoreDb, 'hubs', effectiveHubId, 'daily_cod_sheets', targetDate);
+  let payloadToSave: any = null;
+
+  // Task A: Direct rider_entries/{riderId} write (triggers Admin's subcollection listener instantly)
+  const writeRiderSubDoc = async (): Promise<boolean> => {
+    if (!finalizedEntry.riderId) return false;
+    const riderDocRef = doc(
+      firestoreDb,
+      'hubs',
+      effectiveHubId,
+      'daily_cod_sheets',
+      targetDate,
+      'rider_entries',
+      finalizedEntry.riderId
+    );
+    await withTransientAckTimeout(setDoc(riderDocRef, cleanedEntry, { merge: true }), 7000);
+    return true;
+  };
+
+  // Task B: Parent daily_cod_sheets/{date} transaction with fast fallback setDoc
+  const writeParentSheetDoc = async (): Promise<boolean> => {
+    try {
+      await withTransientAckTimeout(
+        runTransaction(firestoreDb, async (transaction) => {
           const snap = await transaction.get(targetDocRef);
           let entries: CodDailyEntry[] = [];
           let isLocked = false;
@@ -3351,43 +3466,119 @@ export async function updateSingleRiderEntryInSheet(
           });
 
           transaction.set(targetDocRef, payloadToSave, { merge: true });
-        });
-      } catch (txErr) {
-        console.warn('Transaction unavailable (offline/flaky network), falling back to queued setDoc:', txErr);
-        let localMergedEntries: CodDailyEntry[] = [finalizedEntry];
-        try {
-          const cachedRaw = localStorage.getItem(localCacheKey);
-          if (cachedRaw) {
-            const cachedEntries = extractEntriesFromSheetRaw(JSON.parse(cachedRaw), targetDate);
-            localMergedEntries = mergeCodEntriesNonDestructively(cachedEntries, [finalizedEntry]);
-          }
-        } catch {}
+        }),
+        6000
+      );
+      return true;
+    } catch (txErr) {
+      console.warn('Transaction unavailable (offline/flaky network), falling back to direct setDoc:', txErr);
+      let localMergedEntries: CodDailyEntry[] = [finalizedEntry];
+      try {
+        const cachedRaw = localStorage.getItem(localCacheKey);
+        if (cachedRaw) {
+          const cachedEntries = extractEntriesFromSheetRaw(JSON.parse(cachedRaw), targetDate);
+          localMergedEntries = mergeCodEntriesNonDestructively(cachedEntries, [finalizedEntry]);
+        }
+      } catch {}
 
-        payloadToSave = cleanForFirestore({
-          date: targetDate,
-          hubId: effectiveHubId,
-          ownerUid: effectiveHubId,
-          entries: localMergedEntries,
-          entriesMap: buildEntriesMap(localMergedEntries),
-          updatedAt: new Date().toISOString(),
-        });
-        await setDoc(targetDocRef, payloadToSave, { merge: true });
-      }
-
-      // Mirror ONLY to strictly hub-scoped daily_cod_sheets/{effectiveHubId}_{targetDate} and workspace audit log
-      if (payloadToSave) {
-        try {
-          const rootScopedRef = doc(db, 'daily_cod_sheets', `${effectiveHubId}_${targetDate}`);
-          await setDoc(rootScopedRef, payloadToSave, { merge: true });
-
-          const auditDocRef = doc(db, 'workspaces', effectiveHubId, 'cod_audit_logs', auditLog.id);
-          await setDoc(auditDocRef, cleanForFirestore(auditLog));
-        } catch {}
-      }
-    } catch (err) {
-      console.warn('Failed to update entry in hubs daily_cod_sheets:', err);
+      payloadToSave = cleanForFirestore({
+        date: targetDate,
+        hubId: effectiveHubId,
+        ownerUid: effectiveHubId,
+        entries: localMergedEntries,
+        entriesMap: buildEntriesMap(localMergedEntries),
+        updatedAt: new Date().toISOString(),
+      });
+      await withTransientAckTimeout(setDoc(targetDocRef, payloadToSave, { merge: true }), 7000);
+      return true;
     }
+  };
+
+  // Run both primary writes simultaneously so Admin sees the entry as fast as possible
+  const [subRes, parentRes] = await Promise.allSettled([
+    writeRiderSubDoc(),
+    writeParentSheetDoc(),
+  ]);
+
+  const subOk = subRes.status === 'fulfilled' && subRes.value;
+  const parentOk = parentRes.status === 'fulfilled' && parentRes.value;
+
+  if (!subOk && subRes.status === 'rejected') {
+    console.warn('Direct rider_entries doc write notice:', subRes.reason);
   }
+  if (!parentOk && parentRes.status === 'rejected') {
+    console.warn('Parent daily_cod_sheets write failed:', parentRes.reason);
+  }
+
+  // 4. Non-blocking mirror & audit log write (with 1 automatic retry) — NEVER blocks Rider save UX
+  if (parentOk || subOk) {
+    if (parentOk && subOk && !options?.fromRetryQueue) {
+      removePendingCodSheetEntry(effectiveHubId, pendingKey);
+    } else if (!parentOk || (finalizedEntry.riderId && !subOk)) {
+      enqueuePendingCodSheetEntry({
+        key: pendingKey,
+        hubId: effectiveHubId,
+        date: targetDate,
+        entry: finalizedEntry,
+        changedBy,
+        auditLog,
+        queuedAt: Date.now(),
+      });
+    }
+
+    const mirrorPayload = payloadToSave;
+    void (async () => {
+      try {
+        if (mirrorPayload) {
+          const rootScopedRef = doc(firestoreDb, 'daily_cod_sheets', `${effectiveHubId}_${targetDate}`);
+          await setDoc(rootScopedRef, mirrorPayload, { merge: true });
+        }
+      } catch {
+        setTimeout(() => {
+          if (mirrorPayload) {
+            setDoc(doc(firestoreDb, 'daily_cod_sheets', `${effectiveHubId}_${targetDate}`), mirrorPayload, { merge: true }).catch(() => {});
+          }
+        }, 2500);
+      }
+
+      if (!options?.fromRetryQueue) {
+        const auditDocRef = doc(firestoreDb, 'workspaces', effectiveHubId, 'cod_audit_logs', auditLog.id);
+        const cleanedAudit = cleanForFirestore(auditLog);
+        try {
+          await setDoc(auditDocRef, cleanedAudit);
+        } catch {
+          setTimeout(() => {
+            setDoc(auditDocRef, cleanedAudit).catch(() => {});
+          }, 2500);
+        }
+      }
+    })();
+
+    return {
+      synced: true,
+      queued: !parentOk || (Boolean(finalizedEntry.riderId) && !subOk),
+    };
+  }
+
+  // Both primary writes failed (offline / flaky signal / timeout) — persist in retry queue
+  const errReason =
+    parentRes.status === 'rejected'
+      ? String((parentRes.reason as any)?.message || parentRes.reason)
+      : subRes.status === 'rejected'
+      ? String((subRes.reason as any)?.message || subRes.reason)
+      : 'Network unavailable';
+
+  enqueuePendingCodSheetEntry({
+    key: pendingKey,
+    hubId: effectiveHubId,
+    date: targetDate,
+    entry: finalizedEntry,
+    changedBy,
+    auditLog,
+    queuedAt: Date.now(),
+  });
+
+  return { synced: false, queued: true, error: errReason };
 }
 
 /**
