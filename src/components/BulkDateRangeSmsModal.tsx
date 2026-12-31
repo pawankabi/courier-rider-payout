@@ -133,7 +133,10 @@ export const BulkDateRangeSmsModal: React.FC<Props> = ({
       const message = getSmsText(item.rider.name, item.parcels, item.earnings);
 
       try {
-        const res = await sendNativeBackgroundSms(item.phone, message);
+        const res = await sendNativeBackgroundSms(item.phone, message, undefined, {
+          riderName: item.rider.name,
+          category: 'bulk',
+        });
         if (res.success) {
           successCount++;
         } else {

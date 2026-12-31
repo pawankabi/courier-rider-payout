@@ -43,6 +43,7 @@ import {
   FestivalGreetingSentRecord,
 } from '../utils/storage';
 import { isNativeAndroid, sendNativeBackgroundSms } from '../services/nativeSms';
+import { mirrorSmsToKabiTechChat } from '../services/kabiSmsBridge';
 
 export interface FestivalGreetingsModalProps {
   isOpen: boolean;
@@ -309,12 +310,16 @@ export const FestivalGreetingsModal: React.FC<FestivalGreetingsModalProps> = ({
         const res = await sendNativeBackgroundSms(
           cleanPhone,
           personalizedMessage,
-          `fest_${selectedFestival.id}_${rider.id}`
+          `fest_${selectedFestival.id}_${rider.id}`,
+          {
+            riderName: rider.name,
+            category: 'festival',
+          }
         );
         if (res.success) {
           handleMarkSent(rider.id);
           setSmsFeedbackToast({
-            message: `✅ ${rider.name} को त्योहार SMS भेजा गया।`,
+            message: `✅ ${rider.name} को SIM + KabiTech त्योहार SMS भेजा गया।`,
             type: 'success',
           });
         } else {
@@ -324,13 +329,21 @@ export const FestivalGreetingsModal: React.FC<FestivalGreetingsModalProps> = ({
           });
         }
       } else {
+        void mirrorSmsToKabiTechChat({
+          riderPhone: cleanPhone,
+          riderName: rider.name,
+          message: personalizedMessage,
+          category: 'festival',
+          actionId: `fest_${selectedFestival.id}_${rider.id}`,
+          simOk: false,
+        });
         const url = buildSmsGreetingUrl(rider.phone, personalizedMessage);
         handleMarkSent(rider.id);
         try {
           openExternalLinkSafely(url);
         } catch {}
         setSmsFeedbackToast({
-          message: `✅ ${rider.name} को त्योहार SMS भेजा गया।`,
+          message: `✅ ${rider.name} को त्योहार SMS + KabiTech अलर्ट भेजा गया।`,
           type: 'success',
         });
       }
@@ -388,7 +401,11 @@ export const FestivalGreetingsModal: React.FC<FestivalGreetingsModalProps> = ({
           const res = await sendNativeBackgroundSms(
             cleanPhone,
             personalizedMessage,
-            `fest_${selectedFestival.id}_${rider.id}`
+            `fest_${selectedFestival.id}_${rider.id}`,
+            {
+              riderName: rider.name,
+              category: 'festival',
+            }
           );
           if (res.success) {
             handleMarkSent(rider.id);
@@ -397,6 +414,14 @@ export const FestivalGreetingsModal: React.FC<FestivalGreetingsModalProps> = ({
             failCount++;
           }
         } else {
+          void mirrorSmsToKabiTechChat({
+            riderPhone: cleanPhone,
+            riderName: rider.name,
+            message: personalizedMessage,
+            category: 'festival',
+            actionId: `fest_${selectedFestival.id}_${rider.id}`,
+            simOk: false,
+          });
           const url = buildSmsGreetingUrl(rider.phone, personalizedMessage);
           handleMarkSent(rider.id);
           try {

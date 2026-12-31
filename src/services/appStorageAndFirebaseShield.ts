@@ -92,6 +92,10 @@ function isProtectedEssentialKey(key: string): boolean {
     key.startsWith('cp_last_auth_uid') ||
     key.startsWith('cp_cod_pending_ledger_queue_') ||
     key.startsWith('cp_cod_pending_sheet_entries_') ||
+    key.startsWith('cp_kabi_auto_sms_queue_') ||
+    key.startsWith('cp_sms_delivery_log_') ||
+    key.startsWith('cp_kabi_alert_') ||
+    key.startsWith('cp_kabi_loud_') ||
     key.startsWith('cp_cod_companion_user') ||
     key.startsWith('cp_authenticated_hub_id') ||
     key.startsWith('active_hub_id') ||

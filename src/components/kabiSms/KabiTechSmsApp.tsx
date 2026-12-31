@@ -35,6 +35,8 @@ import {
   Sparkles,
   Camera,
   Film,
+  Bell,
+  CheckCircle2,
 } from 'lucide-react';
 import { App as CapacitorApp } from '@capacitor/app';
 import kabiLogoImg from '../../assets/images/kabitech_sms_3d_logo_1795276676617.jpg';
@@ -81,7 +83,17 @@ import {
   toggleStarMessage,
   updateGroupDetails,
 } from '../../services/kabiChatService';
-import { playKabiSmsSendTone } from '../../services/kabiChatNotification';
+import {
+  isKabiAlertMuted,
+  playKabiSmsSendTone,
+  setKabiAlertMuted,
+  testKabiLoudRingtone,
+} from '../../services/kabiChatNotification';
+import {
+  SmsDeliveryStatusRecord,
+  getAutoSmsCategoryMeta,
+  subscribeSmsDeliveryLog,
+} from '../../services/kabiSmsBridge';
 import {
   BulkBroadcastModal,
   CallComingSoonModal,
@@ -223,6 +235,32 @@ export const KabiTechSmsApp: React.FC<KabiTechSmsAppProps> = ({
   const [messages, setMessages] = useState<KabiMessage[]>([]);
   const [presenceMap, setPresenceMap] = useState<Record<string, KabiPresence>>({});
   const [statuses, setStatuses] = useState<KabiStatusItem[]>([]);
+
+  // Alert sound & dual-channel SMS delivery status log
+  const [alertMuted, setAlertMutedState] = useState<boolean>(() => isKabiAlertMuted());
+  const [showSmsLogModal, setShowSmsLogModal] = useState(false);
+  const [smsDeliveryLogs, setSmsDeliveryLogs] = useState<SmsDeliveryStatusRecord[]>([]);
+
+  useEffect(() => {
+    if (!isHubAdmin) return;
+    return subscribeSmsDeliveryLog(setSmsDeliveryLogs);
+  }, [isHubAdmin]);
+
+  const handleToggleAlertMute = () => {
+    const next = !alertMuted;
+    setAlertMutedState(next);
+    setKabiAlertMuted(next);
+    showTempToast(
+      next
+        ? '🔕 KabiTech रिंगटोन अलर्ट म्यूट किया गया'
+        : '🔊 तेज़ रिंगटोन अलर्ट चालू किया गया'
+    );
+  };
+
+  const handleTestLoudRingtone = () => {
+    void testKabiLoudRingtone();
+    showTempToast('🔔 तेज़ रिंगटोन टेस्ट बज रहा है...');
+  };
 
   // Composer & Message interaction states
   const [inputText, setInputText] = useState('');
@@ -812,12 +850,40 @@ export const KabiTechSmsApp: React.FC<KabiTechSmsAppProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleTestLoudRingtone}
+                className="w-8 h-8 rounded-full hover:bg-white/15 flex items-center justify-center cursor-pointer"
+                title="तेज़ रिंगटोन टेस्ट करें"
+              >
+                <Bell className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleAlertMute}
+                className={`w-8 h-8 rounded-full hover:bg-white/15 flex items-center justify-center cursor-pointer ${
+                  alertMuted ? 'bg-rose-500/40 text-rose-100' : ''
+                }`}
+                title={alertMuted ? 'रिंगटोन अलर्ट चालू करें' : 'रिंगटोन अलर्ट म्यूट करें'}
+              >
+                {alertMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              </button>
+              {isHubAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setShowSmsLogModal(true)}
+                  className="w-8 h-8 rounded-full hover:bg-white/15 flex items-center justify-center cursor-pointer"
+                  title="SMS डिलीवरी स्टेटस (SIM ✓ | KabiTech ✓)"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                </button>
+              )}
               {isHubAdmin && (
                 <button
                   type="button"
                   onClick={() => setIsBulkBroadcastOpen(true)}
-                  className="w-9 h-9 rounded-full hover:bg-white/15 flex items-center justify-center cursor-pointer"
+                  className="w-8 h-8 rounded-full hover:bg-white/15 flex items-center justify-center cursor-pointer"
                   title="बल्क SMS ब्रॉडकास्ट (सभी राइडर्स को)"
                 >
                   <Megaphone className="w-4 h-4" />
@@ -826,7 +892,7 @@ export const KabiTechSmsApp: React.FC<KabiTechSmsAppProps> = ({
               <button
                 type="button"
                 onClick={() => setIsCreateGroupOpen(true)}
-                className="w-9 h-9 rounded-full hover:bg-white/15 flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-full hover:bg-white/15 flex items-center justify-center cursor-pointer"
                 title="नया ग्रुप बनाएं"
               >
                 <Users className="w-4 h-4" />
@@ -834,7 +900,7 @@ export const KabiTechSmsApp: React.FC<KabiTechSmsAppProps> = ({
               <button
                 type="button"
                 onClick={() => setIsNewChatOpen(true)}
-                className="w-9 h-9 rounded-full hover:bg-white/15 flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-full hover:bg-white/15 flex items-center justify-center cursor-pointer"
                 title="नई चैट"
               >
                 <Plus className="w-5 h-5" />
@@ -1600,8 +1666,26 @@ export const KabiTechSmsApp: React.FC<KabiTechSmsAppProps> = ({
                               isMine
                                 ? 'bg-[#D9FDD3] text-slate-900 rounded-tr-sm border border-emerald-200/80'
                                 : 'bg-white text-slate-900 rounded-tl-sm border border-slate-200/90'
+                            } ${
+                              msg.isAutoSms && !msg.deletedForEveryone
+                                ? getAutoSmsCategoryMeta(msg.autoSmsCategory).accentClass
+                                : ''
                             } ${selectedMsgMenu?.id === msg.id ? 'ring-2 ring-[#008069]' : ''}`}
                           >
+                            {/* Auto-SMS Category Badge */}
+                            {msg.isAutoSms && !msg.deletedForEveryone && (() => {
+                              const meta = getAutoSmsCategoryMeta(msg.autoSmsCategory);
+                              return (
+                                <div className="mb-1">
+                                  <span
+                                    className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${meta.badgeClass}`}
+                                  >
+                                    {meta.label}
+                                  </span>
+                                </div>
+                              );
+                            })()}
+
                             {/* Sender name in Group chats or Monitor mode */}
                             {(!isMine || isReadOnlyMonitorView) &&
                               (activeChat.type === 'group' || isReadOnlyMonitorView) && (
@@ -2315,6 +2399,79 @@ export const KabiTechSmsApp: React.FC<KabiTechSmsAppProps> = ({
         }}
         onClose={() => setViewingStatus(null)}
       />
+
+      {/* Admin Dual-Channel SMS Delivery Status Modal (SIM ✓ | KabiTech ✓) */}
+      {showSmsLogModal && (
+        <div
+          className="fixed inset-0 z-[220] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3"
+          onClick={() => setShowSmsLogModal(false)}
+        >
+          <div
+            className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden max-h-[80vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 bg-[#008069] text-white flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-sm">SMS डिलीवरी स्टेटस</h3>
+                <p className="text-[11px] text-emerald-100">SIM + KabiTech दोनों चैनल की लाइव स्थिति</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSmsLogModal(false)}
+                className="w-8 h-8 rounded-full hover:bg-white/20 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-3 overflow-y-auto space-y-2 flex-1">
+              {smsDeliveryLogs.length === 0 ? (
+                <div className="text-center py-8 text-xs text-slate-500">
+                  अभी कोई ऑटो SMS लॉग उपलब्ध नहीं है।
+                </div>
+              ) : (
+                smsDeliveryLogs.map((rec) => {
+                  const meta = getAutoSmsCategoryMeta(rec.category);
+                  return (
+                    <div
+                      key={rec.id}
+                      className="p-2.5 rounded-xl border border-slate-200 bg-slate-50 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-slate-900 truncate">
+                            {rec.riderName} <span className="text-slate-500 font-normal">({rec.riderPhone})</span>
+                          </div>
+                          <span className={`inline-block mt-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold border ${meta.badgeClass}`}>
+                            {meta.label}
+                          </span>
+                        </div>
+                        <div className="text-[10px] font-bold flex items-center gap-1 shrink-0">
+                          <span className={`px-1.5 py-0.5 rounded ${rec.simOk ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'}`}>
+                            {rec.simOk ? 'SIM ✓' : 'SIM —'}
+                          </span>
+                          <span className={`px-1.5 py-0.5 rounded ${
+                            rec.kabiOk
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : rec.kabiPending
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-rose-100 text-rose-800'
+                          }`}>
+                            {rec.kabiOk ? 'KabiTech ✓' : rec.kabiPending ? 'KabiTech ⏳' : 'KabiTech —'}
+                          </span>
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-slate-600 line-clamp-2">{rec.messagePreview}</p>
+                      <div className="text-[10px] text-slate-400">
+                        {formatShortTime(rec.timestamp)}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

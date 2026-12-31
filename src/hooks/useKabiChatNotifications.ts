@@ -7,6 +7,7 @@ import {
   updateMyPresence,
 } from '../services/kabiChatService';
 import {
+  KabiChatNotificationNativeBridge,
   clearNativeBackgroundChatSync,
   configureNativeBackgroundChatSync,
   initKabiAudioUnlock,
@@ -14,6 +15,7 @@ import {
   syncAppUnreadBadge,
   triggerIncomingKabiNotification,
 } from '../services/kabiChatNotification';
+import { registerKabiFcmPushToken } from '../services/fcmPushService';
 
 export interface IncomingKabiBanner {
   chatId: string;
@@ -54,14 +56,46 @@ export function useKabiChatNotifications({
   }, []);
 
   useEffect(() => {
-    if (!hubId || !myId) {
+    if (!hubId || !myId || !me) {
       clearNativeBackgroundChatSync();
       return;
     }
     configureNativeBackgroundChatSync(hubId, myId);
     // Request notification permission politely once per session
     requestKabiNotificationPermission().catch(() => {});
-  }, [hubId, myId]);
+
+    // Register FCM instant-push token when google-services.json is present
+    // (automatically cancels redundant 15-min JobScheduler polling to save Firestore reads!)
+    void registerKabiFcmPushToken({
+      hubId,
+      participantId: myId,
+      name: me.name,
+      role: me.role,
+    });
+
+    let removeListener: (() => void) | undefined;
+    KabiChatNotificationNativeBridge.addListener?.('fcmTokenRefresh', (data) => {
+      if (data?.token) {
+        void registerKabiFcmPushToken({
+          hubId,
+          participantId: myId,
+          name: me.name,
+          role: me.role,
+          explicitToken: data.token,
+        });
+      }
+    })
+      .then((handle) => {
+        removeListener = () => {
+          void handle.remove();
+        };
+      })
+      .catch(() => {});
+
+    return () => {
+      removeListener?.();
+    };
+  }, [hubId, myId, me?.name, me?.role]);
 
   // Online / Last-seen presence heartbeat
   useEffect(() => {
@@ -144,7 +178,7 @@ export function useKabiChatNotifications({
           chatId: newestAlertChat.id,
           totalUnread,
           playAudioTone: true,
-          showSystemBanner: !isKabiAppOpenRef.current || document.hidden,
+          showSystemBanner: true,
         });
 
         if (!isKabiAppOpenRef.current) {

@@ -20,11 +20,60 @@ interface KabiChatNotificationNative {
     projectId: string;
     databaseId: string;
     apiKey: string;
+    alertMuted?: boolean;
   }): Promise<{ scheduled: boolean }>;
   clearBackgroundSync(): Promise<{ cleared: boolean }>;
+  setAlertMuted?(options: { muted: boolean }): Promise<{ muted: boolean }>;
+  testLoudRingtone?(): Promise<{ played: boolean }>;
+  getFcmToken?(): Promise<{ token: string; configured: boolean }>;
+  addListener?(
+    eventName: 'fcmTokenRefresh',
+    listenerFunc: (data: { token: string }) => void
+  ): Promise<{ remove: () => Promise<void> }>;
 }
 
 const KabiChatNotification = registerPlugin<KabiChatNotificationNative>('KabiChatNotification');
+export const KabiChatNotificationNativeBridge = KabiChatNotification;
+
+const ALERT_MUTED_KEY = 'cp_kabi_alert_muted';
+const LOUD_MODE_KEY = 'cp_kabi_loud_mode';
+
+export function isKabiAlertMuted(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return localStorage.getItem(ALERT_MUTED_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function setKabiAlertMuted(muted: boolean): void {
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(ALERT_MUTED_KEY, muted ? 'true' : 'false');
+    } catch {}
+  }
+  if (isNativeAndroid()) {
+    KabiChatNotification.setAlertMuted?.({ muted }).catch(() => {});
+  }
+}
+
+export function isKabiLoudRingtoneEnabled(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const val = localStorage.getItem(LOUD_MODE_KEY);
+    return val === null ? true : val === 'true';
+  } catch {
+    return true;
+  }
+}
+
+export function setKabiLoudRingtoneEnabled(enabled: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(LOUD_MODE_KEY, enabled ? 'true' : 'false');
+  } catch {}
+}
 
 let sharedAudioCtx: AudioContext | null = null;
 let audioUnlocked = false;
@@ -62,48 +111,90 @@ export function initKabiAudioUnlock(): void {
 }
 
 /**
- * Plays a crisp, pleasant WhatsApp/SMS-style two-tone incoming message chime + subtle vibration.
+ * Plays a loud, unmistakable multi-pulse ringtone (much louder and longer than a regular SMS ping)
+ * through a DynamicsCompressorNode for clear loudness without clipping, plus strong vibration.
  */
-export function playKabiSmsReceiveTone(): void {
+export function playKabiSmsReceiveTone(options?: {
+  forceLoud?: boolean;
+  bypassMute?: boolean;
+}): void {
+  if (!options?.bypassMute && isKabiAlertMuted()) {
+    return;
+  }
+
+  const useLoud = options?.forceLoud ?? isKabiLoudRingtoneEnabled();
+
   try {
     const ctx = getAudioContext();
     if (ctx) {
       const now = ctx.currentTime;
 
-      const playBellNote = (freq: number, startOffset: number, duration: number, peakGain: number) => {
+      // Compressor + master gain makes ringtone clearly louder than standard SMS pings without distortion
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.setValueAtTime(-16, now);
+      compressor.knee.setValueAtTime(12, now);
+      compressor.ratio.setValueAtTime(6, now);
+      compressor.attack.setValueAtTime(0.003, now);
+      compressor.release.setValueAtTime(0.14, now);
+
+      const masterGain = ctx.createGain();
+      masterGain.gain.setValueAtTime(useLoud ? 0.95 : 0.45, now);
+
+      compressor.connect(masterGain);
+      masterGain.connect(ctx.destination);
+
+      const playRichTone = (freq: number, startOffset: number, duration: number, peakGain: number) => {
         const osc = ctx.createOscillator();
         const harmonic = ctx.createOscillator();
+        const third = ctx.createOscillator();
         const gain = ctx.createGain();
         const harmGain = ctx.createGain();
+        const thirdGain = ctx.createGain();
 
-        osc.type = 'sine';
+        osc.type = 'triangle';
         osc.frequency.setValueAtTime(freq, now + startOffset);
 
-        harmonic.type = 'triangle';
-        harmonic.frequency.setValueAtTime(freq * 2, now + startOffset);
+        harmonic.type = 'sine';
+        harmonic.frequency.setValueAtTime(freq * 1.5, now + startOffset);
+
+        third.type = 'sine';
+        third.frequency.setValueAtTime(freq * 2, now + startOffset);
 
         gain.gain.setValueAtTime(0.0001, now + startOffset);
         gain.gain.exponentialRampToValueAtTime(peakGain, now + startOffset + 0.015);
+        gain.gain.setValueAtTime(peakGain * 0.85, now + startOffset + duration * 0.6);
         gain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + duration);
 
         harmGain.gain.setValueAtTime(0.0001, now + startOffset);
-        harmGain.gain.exponentialRampToValueAtTime(peakGain * 0.25, now + startOffset + 0.012);
-        harmGain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + duration * 0.7);
+        harmGain.gain.exponentialRampToValueAtTime(peakGain * 0.35, now + startOffset + 0.012);
+        harmGain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + duration * 0.8);
+
+        thirdGain.gain.setValueAtTime(0.0001, now + startOffset);
+        thirdGain.gain.exponentialRampToValueAtTime(peakGain * 0.25, now + startOffset + 0.012);
+        thirdGain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + duration * 0.65);
 
         osc.connect(gain);
         harmonic.connect(harmGain);
-        gain.connect(ctx.destination);
-        harmGain.connect(ctx.destination);
+        third.connect(thirdGain);
+        gain.connect(compressor);
+        harmGain.connect(compressor);
+        thirdGain.connect(compressor);
 
         osc.start(now + startOffset);
         harmonic.start(now + startOffset);
-        osc.stop(now + startOffset + duration + 0.02);
-        harmonic.stop(now + startOffset + duration + 0.02);
+        third.start(now + startOffset);
+        osc.stop(now + startOffset + duration + 0.03);
+        harmonic.stop(now + startOffset + duration + 0.03);
+        third.stop(now + startOffset + duration + 0.03);
       };
 
-      // Signature crisp SMS double chime: A5 (880 Hz) -> D6 (1174.66 Hz)
-      playBellNote(880, 0, 0.24, 0.22);
-      playBellNote(1174.66, 0.13, 0.34, 0.25);
+      // 3-pulse loud ringtone (~2.4 seconds total) — unmistakable in noisy hub environments!
+      const pulses = useLoud ? [0, 0.78, 1.56] : [0, 0.78];
+      for (const offset of pulses) {
+        playRichTone(880, offset, 0.22, 0.65);         // A5
+        playRichTone(1174.66, offset + 0.14, 0.24, 0.7); // D6
+        playRichTone(1396.91, offset + 0.28, 0.34, 0.68); // F6 bright ring
+      }
     }
   } catch {
     // Ignore audio context block on locked browsers
@@ -111,10 +202,24 @@ export function playKabiSmsReceiveTone(): void {
 
   try {
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate([140, 70, 140]);
+      navigator.vibrate(useLoud ? [450, 120, 450, 120, 600] : [220, 100, 220]);
     }
   } catch {
     // Vibration not available
+  }
+}
+
+/**
+ * Plays a loud test ringtone (bypassing mute) so rider/admin can verify volume immediately.
+ */
+export async function testKabiLoudRingtone(): Promise<void> {
+  playKabiSmsReceiveTone({ forceLoud: true, bypassMute: true });
+  if (isNativeAndroid()) {
+    try {
+      await KabiChatNotification.testLoudRingtone?.();
+    } catch {
+      // Graceful no-op on older APKs without this method
+    }
   }
 }
 
@@ -176,6 +281,7 @@ export async function configureNativeBackgroundChatSync(hubId: string, participa
       projectId: firebaseConfig.projectId || '',
       databaseId: UNIFIED_FIRESTORE_DATABASE_ID,
       apiKey: firebaseConfig.apiKey || '',
+      alertMuted: isKabiAlertMuted(),
     });
   } catch {
     // Graceful no-op on older APKs without this plugin
@@ -244,7 +350,9 @@ export async function triggerIncomingKabiNotification(params: {
 }): Promise<void> {
   const { senderName, messageText, chatId, totalUnread, playAudioTone, showSystemBanner } = params;
 
-  if (playAudioTone) {
+  const muted = isKabiAlertMuted();
+
+  if (playAudioTone && !muted) {
     playKabiSmsReceiveTone();
   }
 
@@ -259,7 +367,7 @@ export async function triggerIncomingKabiNotification(params: {
         messageText,
         chatId: chatId || '',
         totalUnread: Math.max(1, totalUnread),
-        silent: false,
+        silent: muted,
       });
       return;
     } catch {

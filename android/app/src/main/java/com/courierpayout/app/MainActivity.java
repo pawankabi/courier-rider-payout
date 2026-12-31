@@ -10,7 +10,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(BackgroundSmsPlugin.class);
         registerPlugin(NativeDownloadPlugin.class);
         registerPlugin(KabiChatNotificationPlugin.class);
-        //registerPlugin(UpiPayPlugin.class);
+        registerPlugin(UpiPayPlugin.class);
         super.onCreate(savedInstanceState);
     }
 

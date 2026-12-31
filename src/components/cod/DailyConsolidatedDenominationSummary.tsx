@@ -47,6 +47,7 @@ export interface DailyConsolidatedDenominationSummaryProps {
   adminName?: string;
   cloudWithdrawals?: CashWithdrawalRecord[];
   onWithdrawalsChange?: (withdrawals: CashWithdrawalRecord[]) => void;
+  readOnly?: boolean;
 }
 
 const QUICK_PURPOSE_OPTIONS = [
@@ -66,6 +67,7 @@ export const DailyConsolidatedDenominationSummary: React.FC<DailyConsolidatedDen
   adminName = 'हब एडमिन',
   cloudWithdrawals,
   onWithdrawalsChange,
+  readOnly = false,
 }) => {
   const [isExpanded, setIsExpanded] = useState(true);
   const [showAllNotes, setShowAllNotes] = useState(false);
@@ -259,13 +261,14 @@ export const DailyConsolidatedDenominationSummary: React.FC<DailyConsolidatedDen
   };
 
   const handleDeleteWithdrawal = (id: string) => {
+    if (readOnly) return;
     const next = withdrawals.filter((w) => w.id !== id);
     saveWithdrawalsToStorage(next);
     showToast('निकासी रिकॉर्ड हटा दिया गया।');
   };
 
   const handleClearAllWithdrawals = () => {
-    if (withdrawals.length === 0) return;
+    if (readOnly || withdrawals.length === 0) return;
     saveWithdrawalsToStorage([]);
     showToast('इस तारीख की सभी निकासी प्रविष्टियां रीसेट कर दी गईं।');
   };
@@ -590,37 +593,43 @@ export const DailyConsolidatedDenominationSummary: React.FC<DailyConsolidatedDen
                 </div>
               </div>
 
-              {/* Action Buttons: Add Withdrawal & Reset */}
-              <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => setIsWithdrawalFormOpen(!isWithdrawalFormOpen)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold text-xs shadow-xs transition active:scale-95 cursor-pointer ${
-                    isWithdrawalFormOpen
-                      ? 'bg-slate-200 text-slate-800 hover:bg-slate-300'
-                      : 'bg-gradient-to-r from-amber-600 to-rose-600 hover:from-amber-500 hover:to-rose-500 text-white shadow-amber-600/20'
-                  }`}
-                >
-                  <Plus className={`w-4 h-4 ${isWithdrawalFormOpen ? 'rotate-45' : ''} transition-transform`} />
-                  <span>{isWithdrawalFormOpen ? 'फॉर्म बंद करें' : '+ नई कैश निकासी दर्ज करें'}</span>
-                </button>
-
-                {withdrawals.length > 0 && (
+              {/* Action Buttons: Add Withdrawal & Reset (Hidden for read-only rider view) */}
+              {!readOnly ? (
+                <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
                   <button
                     type="button"
-                    onClick={handleClearAllWithdrawals}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition active:scale-95 cursor-pointer"
-                    title="इस तारीख की सभी निकासी रीसेट करें"
+                    onClick={() => setIsWithdrawalFormOpen(!isWithdrawalFormOpen)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold text-xs shadow-xs transition active:scale-95 cursor-pointer ${
+                      isWithdrawalFormOpen
+                        ? 'bg-slate-200 text-slate-800 hover:bg-slate-300'
+                        : 'bg-gradient-to-r from-amber-600 to-rose-600 hover:from-amber-500 hover:to-rose-500 text-white shadow-amber-600/20'
+                    }`}
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">रीसेट करें</span>
+                    <Plus className={`w-4 h-4 ${isWithdrawalFormOpen ? 'rotate-45' : ''} transition-transform`} />
+                    <span>{isWithdrawalFormOpen ? 'फॉर्म बंद करें' : '+ नई कैश निकासी दर्ज करें'}</span>
                   </button>
-                )}
-              </div>
+
+                  {withdrawals.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleClearAllWithdrawals}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition active:scale-95 cursor-pointer"
+                      title="इस तारीख की सभी निकासी रीसेट करें"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">रीसेट करें</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <span className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-slate-600">
+                  👁️ केवल देखने योग्य (Read-Only)
+                </span>
+              )}
             </div>
 
             {/* WITHDRAWAL FORM MODAL / EXPANDABLE PANEL */}
-            {isWithdrawalFormOpen && (
+            {!readOnly && isWithdrawalFormOpen && (
               <form 
                 onSubmit={handleRecordWithdrawal}
                 className={`p-4 sm:p-5 rounded-2xl border ${
@@ -859,14 +868,16 @@ export const DailyConsolidatedDenominationSummary: React.FC<DailyConsolidatedDen
                           </span>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteWithdrawal(w.id)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition cursor-pointer"
-                          title="यह निकासी हटाएं"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {!readOnly && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteWithdrawal(w.id)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition cursor-pointer"
+                            title="यह निकासी हटाएं"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}

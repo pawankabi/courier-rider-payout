@@ -3306,8 +3306,12 @@ export async function updateSingleRiderEntryInSheet(
   const localCacheKey = `cp_cod_sheet_${effectiveHubId}_${targetDate}`;
   const pendingKey = `${effectiveHubId}_${targetDate}_${updatedEntry.riderId || updatedEntry.riderPhone || 'row'}`;
 
-  // Re-calculate totals
-  const totalCod = (Number(updatedEntry.company1Amount) || 0) + (Number(updatedEntry.company2Amount) || 0);
+  // Re-calculate totals (include 3rd+ companies in companyAmounts when present)
+  const companyAmountsObj = updatedEntry.companyAmounts;
+  const totalCod =
+    companyAmountsObj && typeof companyAmountsObj === 'object' && Object.keys(companyAmountsObj).length > 0
+      ? Object.values(companyAmountsObj).reduce((sum, val) => sum + (Number(val) || 0), 0)
+      : (Number(updatedEntry.company1Amount) || 0) + (Number(updatedEntry.company2Amount) || 0);
   const totalDeposit = (Number(updatedEntry.cashDeposit) || 0) + (Number(updatedEntry.onlineDeposit) || 0);
   const balance = totalCod - totalDeposit;
 
@@ -3882,6 +3886,8 @@ export async function convertCodShortageToAdvance(
         amount: shortageAmount,
         statementUrl: getRiderStatementUrl(entry.riderId),
         actionId: `cod_short_${advanceId}`,
+        hubId: effectiveHubId,
+        smsCategory: 'cod_alert',
       }).catch((err) => console.warn('Shortage SMS dispatch notice:', err));
     }
 

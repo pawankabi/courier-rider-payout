@@ -7,8 +7,8 @@ android {
         applicationId "com.courierpayout.pro"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 100075
-        versionName "1.0.75"
+        versionCode 100084
+        versionName "1.0.84"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -52,8 +52,8 @@ android {
         admin {
             dimension "version"
             applicationId "com.courierpayout.pro"
-            versionCode 100075
-            versionName "1.0.75"
+            versionCode 100084
+            versionName "1.0.84"
             signingConfig signingConfigs.adminRelease
             manifestPlaceholders = [
                 appName: "Courier Payout Pro",
@@ -64,8 +64,8 @@ android {
         rider {
             dimension "version"
             applicationId "com.courierpayout.rider"
-            versionCode 100075
-            versionName "1.0.75"
+            versionCode 100084
+            versionName "1.0.84"
             signingConfig signingConfigs.riderRelease
             manifestPlaceholders = [
                 appName: "COD Entry (Rider)",
@@ -132,6 +132,7 @@ dependencies {
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation "com.google.firebase:firebase-messaging:24.1.0"
     implementation project(':capacitor-android')
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"

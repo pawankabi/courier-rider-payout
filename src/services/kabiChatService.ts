@@ -15,6 +15,7 @@ import {
   increment,
 } from 'firebase/firestore';
 import { auth, db } from '../firebase';
+import { sendInstantKabiPushAlert } from './fcmPushService';
 
 export enum KabiOperationType {
   CREATE = 'create',
@@ -132,6 +133,8 @@ export interface KabiMessage {
   starredBy?: Record<string, boolean>;
   deletedFor?: Record<string, boolean>;
   deletedForEveryone?: boolean;
+  isAutoSms?: boolean;
+  autoSmsCategory?: 'advance' | 'incentive' | 'salary' | 'cod_alert' | 'festival' | 'bulk' | 'general';
   createdAt: number;
   editedAt?: number;
 }
@@ -540,6 +543,8 @@ export async function sendChatMessage(params: {
   compressedSizeBytes?: number;
   replyTo?: KabiReplyPreview | null;
   forwarded?: boolean;
+  isAutoSms?: boolean;
+  autoSmsCategory?: 'advance' | 'incentive' | 'salary' | 'cod_alert' | 'festival' | 'bulk' | 'general';
 }): Promise<KabiMessage> {
   const {
     hubId,
@@ -556,6 +561,8 @@ export async function sendChatMessage(params: {
     compressedSizeBytes,
     replyTo = null,
     forwarded = false,
+    isAutoSms = false,
+    autoSmsCategory,
   } = params;
 
   const now = Date.now();
@@ -580,6 +587,7 @@ export async function sendChatMessage(params: {
     ...(compressedSizeBytes ? { compressedSizeBytes } : {}),
     ...(replyTo ? { replyTo } : {}),
     ...(forwarded ? { forwarded: true } : {}),
+    ...(isAutoSms ? { isAutoSms: true, autoSmsCategory: autoSmsCategory || 'general' } : {}),
     reactions: {},
     readBy: { [sender.id]: now },
     starredBy: {},
@@ -624,6 +632,22 @@ export async function sendChatMessage(params: {
     batch.set(doc(db, msgPath), msg);
     batch.update(doc(db, chatPath), chatUpdates);
     await batch.commit();
+
+    // Instant high-priority FCM push (~1s wake on killed/locked Android phones with loud ringtone!)
+    void sendInstantKabiPushAlert({
+      hubId,
+      recipientIds: chat.participantIds || [],
+      senderId: sender.id,
+      senderName:
+        chat.type === 'group' && chat.name
+          ? `${sender.name} (${chat.name})`
+          : sender.name,
+      messageText: previewText,
+      chatId: chat.id,
+      category: isAutoSms ? autoSmsCategory || 'auto_sms' : 'chat',
+      mutedBy: chat.mutedBy,
+    });
+
     return msg;
   } catch (err) {
     handleKabiFirestoreError(err, KabiOperationType.WRITE, msgPath);

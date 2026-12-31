@@ -13,12 +13,17 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.media.AudioAttributes;
+import android.media.Ringtone;
 import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
+import com.google.firebase.FirebaseApp;
+import com.google.firebase.messaging.FirebaseMessaging;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -38,15 +43,39 @@ import com.getcapacitor.annotation.PermissionCallback;
     }
 )
 public class KabiChatNotificationPlugin extends Plugin {
-    public static final String CHANNEL_ID = "kabitech_sms_alerts_v1";
-    public static final String CHANNEL_NAME = "KabiTech Solution SMS";
+    public static final String CHANNEL_ID_OLD = "kabitech_sms_alerts_v1";
+    public static final String CHANNEL_ID = "kabitech_sms_alerts_v2";
+    public static final String CHANNEL_NAME = "KabiTech SMS (Loud Ringtone Alert)";
     public static final String PREFS_NAME = "kabitech_sms_sync_prefs";
     public static final int SUMMARY_NOTIFICATION_ID = 418400;
     public static final int SYNC_JOB_ID = 418499;
+    private static final long[] LOUD_VIBRATION_PATTERN = new long[] { 0, 500, 160, 500, 160, 650 };
+    private static volatile KabiChatNotificationPlugin activeInstance = null;
+
+    public static void notifyTokenRefreshed(String token) {
+        KabiChatNotificationPlugin inst = activeInstance;
+        if (inst != null && token != null && !token.trim().isEmpty()) {
+            JSObject data = new JSObject();
+            data.put("token", token.trim());
+            inst.notifyListeners("fcmTokenRefresh", data);
+        }
+    }
+
+    private static Uri getLoudAlertSoundUri() {
+        Uri sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+        if (sound == null) {
+            sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+        }
+        if (sound == null) {
+            sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+        }
+        return sound;
+    }
 
     @Override
     public void load() {
         super.load();
+        activeInstance = this;
         ensureNotificationChannel(getContext());
     }
 
@@ -55,12 +84,20 @@ public class KabiChatNotificationPlugin extends Plugin {
         NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (manager == null) return;
 
+        // Cleanly retire old quiet channel so existing phones immediately switch to loud v2 channel
+        try {
+            if (manager.getNotificationChannel(CHANNEL_ID_OLD) != null) {
+                manager.deleteNotificationChannel(CHANNEL_ID_OLD);
+            }
+        } catch (Exception ignored) {
+        }
+
         NotificationChannel existing = manager.getNotificationChannel(CHANNEL_ID);
         if (existing != null) return;
 
-        Uri defaultSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+        Uri loudSound = getLoudAlertSoundUri();
         AudioAttributes audioAttributes = new AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build();
 
@@ -69,13 +106,13 @@ public class KabiChatNotificationPlugin extends Plugin {
             CHANNEL_NAME,
             NotificationManager.IMPORTANCE_HIGH
         );
-        channel.setDescription("Instant message alerts, sound, and unread badge for KabiTech Solution SMS");
+        channel.setDescription("Loud ringtone alerts, strong vibration, and unread badge for KabiTech Solution SMS");
         channel.enableLights(true);
         channel.setLightColor(Color.parseColor("#008069"));
         channel.enableVibration(true);
-        channel.setVibrationPattern(new long[] { 0, 220, 120, 220 });
+        channel.setVibrationPattern(LOUD_VIBRATION_PATTERN);
         channel.setShowBadge(true);
-        channel.setSound(defaultSound, audioAttributes);
+        channel.setSound(loudSound, audioAttributes);
         channel.setLockscreenVisibility(android.app.Notification.VISIBILITY_PUBLIC);
 
         manager.createNotificationChannel(channel);
@@ -112,7 +149,7 @@ public class KabiChatNotificationPlugin extends Plugin {
         }
         PendingIntent contentIntent = PendingIntent.getActivity(context, 4184, launchIntent, pendingFlags);
 
-        Uri defaultSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+        Uri loudSound = getLoudAlertSoundUri();
         String safeTitle = (senderName != null && !senderName.trim().isEmpty())
             ? senderName.trim()
             : "KabiTech Solution SMS";
@@ -131,7 +168,7 @@ public class KabiChatNotificationPlugin extends Plugin {
             .setContentText(safeBody)
             .setSubText(subText)
             .setStyle(new NotificationCompat.BigTextStyle().bigText(safeBody))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setAutoCancel(true)
             .setContentIntent(contentIntent)
@@ -144,8 +181,8 @@ public class KabiChatNotificationPlugin extends Plugin {
             builder.setSilent(true);
             builder.setOnlyAlertOnce(true);
         } else {
-            builder.setSound(defaultSound);
-            builder.setVibrate(new long[] { 0, 220, 120, 220 });
+            builder.setSound(loudSound);
+            builder.setVibrate(LOUD_VIBRATION_PATTERN);
             builder.setDefaults(NotificationCompat.DEFAULT_LIGHTS);
         }
 
@@ -237,6 +274,7 @@ public class KabiChatNotificationPlugin extends Plugin {
         String projectId = call.getString("projectId", "");
         String databaseId = call.getString("databaseId", "");
         String apiKey = call.getString("apiKey", "");
+        boolean alertMuted = call.getBoolean("alertMuted", false);
 
         if (hubId == null || hubId.isEmpty() || participantId == null || participantId.isEmpty()) {
             JSObject ret = new JSObject();
@@ -252,24 +290,121 @@ public class KabiChatNotificationPlugin extends Plugin {
             .putString("projectId", projectId)
             .putString("databaseId", databaseId)
             .putString("apiKey", apiKey)
+            .putBoolean("alertMuted", alertMuted)
             .putBoolean("enabled", true)
             .apply();
+
+        boolean hasFcmToken = prefs.getBoolean("hasFcmToken", false);
 
         try {
             JobScheduler scheduler = (JobScheduler) getContext().getSystemService(Context.JOB_SCHEDULER_SERVICE);
             if (scheduler != null) {
-                ComponentName serviceComponent = new ComponentName(getContext(), KabiChatSyncJobService.class);
-                JobInfo jobInfo = new JobInfo.Builder(SYNC_JOB_ID, serviceComponent)
-                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                    .setPeriodic(15 * 60 * 1000L)
-                    .build();
-                scheduler.schedule(jobInfo);
+                if (hasFcmToken) {
+                    // FCM is active! Cancel redundant 15-min polling to save Firestore reads.
+                    scheduler.cancel(SYNC_JOB_ID);
+                } else {
+                    ComponentName serviceComponent = new ComponentName(getContext(), KabiChatSyncJobService.class);
+                    JobInfo.Builder builder = new JobInfo.Builder(SYNC_JOB_ID, serviceComponent)
+                        .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                        .setPeriodic(15 * 60 * 1000L);
+                    if (ContextCompat.checkSelfPermission(getContext(), Manifest.permission.RECEIVE_BOOT_COMPLETED) == PackageManager.PERMISSION_GRANTED) {
+                        builder.setPersisted(true);
+                    }
+                    scheduler.schedule(builder.build());
+                }
             }
         } catch (Exception ignored) {
         }
 
         JSObject ret = new JSObject();
-        ret.put("scheduled", true);
+        ret.put("scheduled", !hasFcmToken);
+        ret.put("fcmActive", hasFcmToken);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getFcmToken(final PluginCall call) {
+        try {
+            if (FirebaseApp.getApps(getContext()).isEmpty()) {
+                JSObject ret = new JSObject();
+                ret.put("token", "");
+                ret.put("configured", false);
+                call.resolve(ret);
+                return;
+            }
+            FirebaseMessaging.getInstance().getToken().addOnCompleteListener(task -> {
+                JSObject ret = new JSObject();
+                if (task.isSuccessful() && task.getResult() != null && !task.getResult().trim().isEmpty()) {
+                    String token = task.getResult().trim();
+                    SharedPreferences prefs = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                    prefs.edit()
+                        .putString("fcmToken", token)
+                        .putBoolean("hasFcmToken", true)
+                        .apply();
+                    // Pause redundant 15-min polling once real FCM token is obtained
+                    try {
+                        JobScheduler scheduler = (JobScheduler) getContext().getSystemService(Context.JOB_SCHEDULER_SERVICE);
+                        if (scheduler != null) {
+                            scheduler.cancel(SYNC_JOB_ID);
+                        }
+                    } catch (Exception ignored) {
+                    }
+                    ret.put("token", token);
+                    ret.put("configured", true);
+                } else {
+                    ret.put("token", "");
+                    ret.put("configured", false);
+                }
+                call.resolve(ret);
+            });
+        } catch (Throwable t) {
+            JSObject ret = new JSObject();
+            ret.put("token", "");
+            ret.put("configured", false);
+            call.resolve(ret);
+        }
+    }
+
+    @PluginMethod
+    public void setAlertMuted(PluginCall call) {
+        boolean muted = call.getBoolean("muted", false);
+        SharedPreferences prefs = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().putBoolean("alertMuted", muted).apply();
+        JSObject ret = new JSObject();
+        ret.put("muted", muted);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void testLoudRingtone(PluginCall call) {
+        boolean played = false;
+        try {
+            Uri uri = getLoudAlertSoundUri();
+            if (uri != null) {
+                final Ringtone r = RingtoneManager.getRingtone(getContext(), uri);
+                if (r != null) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                        r.setAudioAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build());
+                    }
+                    r.play();
+                    played = true;
+                    new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                if (r.isPlaying()) r.stop();
+                            } catch (Exception ignored) {}
+                        }
+                    }, 3000);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        JSObject ret = new JSObject();
+        ret.put("played", played);
         call.resolve(ret);
     }
 

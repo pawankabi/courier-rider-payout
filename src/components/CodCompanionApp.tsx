@@ -1762,6 +1762,8 @@ export function CodCompanionApp({ onBackToMainApp, initialPhone }: CodCompanionA
                 type: 'advance',
                 statementUrl,
                 actionId: `cod_adv_${deterministicAdvId}`,
+                hubId: activeHub,
+                smsCategory: 'advance',
               }).catch((e) => console.warn('COD companion shortage SMS notice:', e));
             } catch (wErr: any) {
               if (isTransientNetworkError(wErr)) {
@@ -1873,6 +1875,8 @@ export function CodCompanionApp({ onBackToMainApp, initialPhone }: CodCompanionA
                 type: 'general',
                 statementUrl,
                 actionId: `cod_inc_${deterministicIncId}`,
+                hubId: activeHub,
+                smsCategory: 'incentive',
               }).catch((e) => console.warn('COD companion surplus SMS notice:', e));
             } catch (wErr: any) {
               if (isTransientNetworkError(wErr)) {
@@ -2041,6 +2045,23 @@ export function CodCompanionApp({ onBackToMainApp, initialPhone }: CodCompanionA
       <div className={`min-h-screen flex flex-col justify-center items-center px-4 py-8 font-sans selection:bg-fuchsia-500 selection:text-white transition-colors duration-500 ${
         isStaffPortal ? 'bg-slate-950 text-white' : 'bg-slate-50 text-slate-900'
       }`}>
+        {/* Toast Notification (Login Screen - z-[200] always visible above banners/modals) */}
+        {toast && (
+          <div
+            className={`fixed top-4 left-1/2 -translate-x-1/2 z-[200] px-4 py-2.5 rounded-xl shadow-xl text-xs sm:text-sm font-semibold flex items-center gap-2 backdrop-blur-md animate-in slide-in-from-top-4 ${
+              toast.type === 'success'
+                ? 'bg-emerald-600 text-white border border-emerald-500'
+                : toast.type === 'error'
+                ? 'bg-rose-600 text-white border border-rose-500'
+                : 'bg-indigo-600 text-white border border-indigo-500'
+            }`}
+          >
+            {toast.type === 'success' && <CheckCircle2 className="w-4 h-4 shrink-0" />}
+            {toast.type === 'error' && <AlertCircle className="w-4 h-4 shrink-0" />}
+            {toast.type === 'info' && <RefreshCw className="w-4 h-4 shrink-0" />}
+            <span>{toast.text}</span>
+          </div>
+        )}
         {/* Ambient Glowing Orbs */}
         {isStaffPortal ? (
           <div className="fixed inset-0 pointer-events-none overflow-hidden">
@@ -2531,10 +2552,10 @@ export function CodCompanionApp({ onBackToMainApp, initialPhone }: CodCompanionA
         </div>
       )}
 
-      {/* Toast Notification */}
+      {/* Toast Notification (z-[200] so it appears above all modals including CashDenominationModal) */}
       {toast && (
         <div
-          className={`fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl shadow-xl text-xs sm:text-sm font-semibold flex items-center gap-2 backdrop-blur-md animate-in slide-in-from-top-4 ${
+          className={`fixed top-4 left-1/2 -translate-x-1/2 z-[200] px-4 py-2.5 rounded-xl shadow-xl text-xs sm:text-sm font-semibold flex items-center gap-2 backdrop-blur-md animate-in slide-in-from-top-4 ${
             toast.type === 'success'
               ? 'bg-emerald-600 text-white border border-emerald-500'
               : toast.type === 'error'
@@ -2880,16 +2901,18 @@ export function CodCompanionApp({ onBackToMainApp, initialPhone }: CodCompanionA
 
           {/* Date Status Badges & Incharge Controls */}
           <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto justify-between sm:justify-end">
-            <button
-              type="button"
-              onClick={handleExportCompanionCsv}
-              disabled={isExportingCsv || displayEntries.length === 0}
-              className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
-              title="इस तारीख की Excel/CSV रिपोर्ट डाउनलोड करें"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>{isExportingCsv ? 'तैयार हो रही...' : 'रिपोर्ट (CSV)'}</span>
-            </button>
+            {!isRider && (
+              <button
+                type="button"
+                onClick={handleExportCompanionCsv}
+                disabled={isExportingCsv || displayEntries.length === 0}
+                className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+                title="इस तारीख की Excel/CSV रिपोर्ट डाउनलोड करें"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{isExportingCsv ? 'तैयार हो रही...' : 'रिपोर्ट (CSV)'}</span>
+              </button>
+            )}
 
             {isPastDate && (
               <span className="text-xs bg-slate-100 border border-slate-200 text-amber-700 px-2.5 py-1 rounded-lg flex items-center gap-1.5 font-medium">
@@ -3789,6 +3812,7 @@ export function CodCompanionApp({ onBackToMainApp, initialPhone }: CodCompanionA
               hubId={currentHubId}
               adminName={authUser?.name || 'हब एडमिन'}
               cloudWithdrawals={sheetData.cashWithdrawals}
+              readOnly={isRider}
             />
           </div>
         </div>
@@ -3886,29 +3910,26 @@ export function CodCompanionApp({ onBackToMainApp, initialPhone }: CodCompanionA
                       </span>
                     ) : null}
                   </label>
-                  {/* 💵 Calculator / Cash Denomination Icon Button */}
+                  {/* 💵 Calculator / Cash Denomination Icon Button (Read-Only when locked/verified for riders) */}
                   <button
                     type="button"
                     onClick={() => setIsDenominationModalOpen(true)}
-                    disabled={isRider && !Boolean(editingEntry.cashVerified) && Boolean(editingEntry.isCashLocked)}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-bold text-xs shadow-2xs border transition ${
-                      isRider && Boolean(editingEntry.cashVerified)
-                        ? 'bg-emerald-100 text-emerald-800 border-emerald-300 hover:bg-emerald-200 cursor-pointer active:scale-95'
-                        : isRider && Boolean(editingEntry.isCashLocked)
-                        ? 'bg-slate-100 text-slate-400 border-slate-300 cursor-not-allowed opacity-60'
-                        : 'bg-emerald-100 hover:bg-emerald-200 text-emerald-800 border-emerald-300 cursor-pointer active:scale-95'
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-bold text-xs shadow-2xs border transition cursor-pointer active:scale-95 ${
+                      isRider && (Boolean(editingEntry.cashVerified) || Boolean(editingEntry.isCashLocked))
+                        ? 'bg-emerald-100 text-emerald-800 border-emerald-300 hover:bg-emerald-200'
+                        : 'bg-emerald-100 hover:bg-emerald-200 text-emerald-800 border-emerald-300'
                     }`}
                     title={
                       Boolean(editingEntry.cashVerified)
                         ? 'कैश नोट विवरण देखें (हब द्वारा सत्यापित व सुरक्षित)'
                         : isRider && Boolean(editingEntry.isCashLocked)
-                        ? '🔒 कैश लॉक है (सुधार हेतु हब एडमिन/स्टाफ़ से अनलॉक कराएं)'
+                        ? '🔒 कैश लॉक है — केवल नोट विवरण देखें (सुधार हेतु अनलॉक कराएं)'
                         : 'कैश नोटों का विवरण (Cash Denomination Breakdown)'
                     }
                   >
                     <Banknote className="w-3.5 h-3.5 text-emerald-700" />
                     <span>
-                      {Boolean(editingEntry.cashVerified) && isRider
+                      {isRider && (Boolean(editingEntry.cashVerified) || Boolean(editingEntry.isCashLocked))
                         ? '👁️ नोट विवरण देखें'
                         : '💵 नोट विवरण (Denomination)'}
                     </span>

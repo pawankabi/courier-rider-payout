@@ -796,10 +796,14 @@ export const RidersTab: React.FC<Props> = ({
       sendNativeBackgroundSms(
         cleanPhone,
         settlementSms,
-        `settle_${rider.id}_${startDate}_${endDate}_${unpaidIds.length}_${Date.now()}`
+        `settle_${rider.id}_${startDate}_${endDate}_${unpaidIds.length}_${Date.now()}`,
+        {
+          riderName: rider.name,
+          category: 'salary',
+        }
       ).then((smsRes) => {
         if (smsRes.success) {
-          setPaidToast(`✅ सिम से पे-आउट सेटलमेंट SMS भेजा गया: ${rider.name}`);
+          setPaidToast(`✅ SIM + KabiTech सेटलमेंट SMS भेजा गया: ${rider.name}`);
         } else {
           setPaidToast(`⚠️ पे-आउट सेटल हुआ, SMS: ${smsRes.error || 'सिम SMS नहीं भेजा जा सका'}`);
         }

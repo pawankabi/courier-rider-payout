@@ -38,6 +38,16 @@
             android:name=".KabiChatSyncJobService"
             android:permission="android.permission.BIND_JOB_SERVICE"
             android:exported="false" />
+        <service
+            android:name=".KabiFcmMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="kabitech_sms_alerts_v2" />
     </application>
 
     <!-- Permissions -->
@@ -45,6 +55,8 @@
     <!-- Notifications & Sound Alerts for KabiTech Solution SMS -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- SMS Permissions -->
     <uses-permission android:name="android.permission.SEND_SMS" />

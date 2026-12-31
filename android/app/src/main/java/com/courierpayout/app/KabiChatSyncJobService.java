@@ -119,6 +119,24 @@ public class KabiChatSyncJobService extends JobService {
                 }
 
                 if (myCount <= 0) continue;
+
+                // Respect per-chat mute setting for this participant
+                boolean chatMuted = false;
+                JSONObject mutedWrapper = fields.optJSONObject("mutedBy");
+                if (mutedWrapper != null) {
+                    JSONObject mutedMap = mutedWrapper.optJSONObject("mapValue");
+                    if (mutedMap != null) {
+                        JSONObject mutedFields = mutedMap.optJSONObject("fields");
+                        if (mutedFields != null) {
+                            JSONObject myMutedObj = mutedFields.optJSONObject(participantId);
+                            if (myMutedObj != null && myMutedObj.optBoolean("booleanValue", false)) {
+                                chatMuted = true;
+                            }
+                        }
+                    }
+                }
+                if (chatMuted) continue;
+
                 totalUnread += myCount;
 
                 long msgAt = 0L;
@@ -151,6 +169,7 @@ public class KabiChatSyncJobService extends JobService {
             }
 
             if (totalUnread > 0 && newestAt > lastNotifiedAt) {
+                boolean alertMuted = prefs.getBoolean("alertMuted", false);
                 prefs.edit().putLong("lastNotifiedAt", newestAt).apply();
                 KabiChatNotificationPlugin.postSystemMessageNotification(
                     getApplicationContext(),
@@ -158,7 +177,7 @@ public class KabiChatSyncJobService extends JobService {
                     newestText,
                     newestChatId,
                     totalUnread,
-                    false
+                    alertMuted
                 );
             }
         } catch (Exception ignored) {

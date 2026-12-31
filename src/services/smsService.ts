@@ -7,6 +7,7 @@
 import { getCleanPhoneDigits, formatINR, formatDateDisplay } from '../utils/formatters';
 import { getRiderStatementUrl, ensureProductionStatementUrl, PRODUCTION_DOMAIN } from '../utils/shareLink';
 import { isNativeAndroid, sendNativeBackgroundSms } from './nativeSms';
+import { KabiAutoSmsCategory, mirrorSmsToKabiTechChat } from './kabiSmsBridge';
 
 export interface SmsDispatchPayload {
   riderPhone: string;
@@ -16,6 +17,8 @@ export interface SmsDispatchPayload {
   statementUrl?: string;
   amount?: number;
   actionId?: string;
+  hubId?: string;
+  smsCategory?: KabiAutoSmsCategory;
 }
 
 export interface SmsDispatchResult {
@@ -219,10 +222,32 @@ export async function dispatchAutomatedSms(
     }
   }
 
+  const inferCategory = (): KabiAutoSmsCategory => {
+    if (payload.smsCategory) return payload.smsCategory;
+    if (payload.type === 'advance') return 'advance';
+    if (payload.type === 'salary') return 'salary';
+    if (/इंसेंटिव|बोनस|incentive|bonus/i.test(safeMessage)) return 'incentive';
+    if (/शॉर्टेज|shortage|COD/i.test(safeMessage)) return 'cod_alert';
+    return 'general';
+  };
+  const resolvedCategory = inferCategory();
+
   try {
     // 100% Background Native SIM dispatch on Android (Single channel only - never also call /api/send-sms)
+    // Plus non-blocking KabiTech SMS mirror so rider gets instant in-app alert & loud ringtone!
     if (isNativeAndroid()) {
-      const nativeRes = await sendNativeBackgroundSms(cleanPhone, safeMessage, payload.actionId);
+      const nativeRes = await sendNativeBackgroundSms(cleanPhone, safeMessage, payload.actionId, {
+        skipMirror: true,
+      });
+      void mirrorSmsToKabiTechChat({
+        hubId: payload.hubId,
+        riderPhone: cleanPhone,
+        riderName: payload.riderName,
+        message: safeMessage,
+        category: resolvedCategory,
+        actionId: payload.actionId,
+        simOk: Boolean(nativeRes.success),
+      });
       if (!nativeRes.success) {
         if (actionKey) recentDispatchedActionIds.delete(actionKey);
         else recentDispatchedMessages.delete(msgKey);
@@ -230,11 +255,22 @@ export async function dispatchAutomatedSms(
       return {
         success: nativeRes.success,
         message: nativeRes.message || nativeRes.error || `सिम SMS (+91${cleanPhone})`,
-        provider: 'Native SIM',
+        provider: 'Native SIM + KabiTech',
         whatsappUrl: waUrl,
         smsUrl: smsUrl,
       };
     }
+
+    // Fire KabiTech SMS mirror immediately in parallel (never waits on /api/send-sms)
+    void mirrorSmsToKabiTechChat({
+      hubId: payload.hubId,
+      riderPhone: cleanPhone,
+      riderName: payload.riderName,
+      message: safeMessage,
+      category: resolvedCategory,
+      actionId: payload.actionId,
+      simOk: false,
+    });
 
     const res = await fetch('/api/send-sms', {
       method: 'POST',

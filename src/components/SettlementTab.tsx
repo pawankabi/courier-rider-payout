@@ -500,7 +500,10 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
     const settleActionId = `settle_${selectedRider.id}_${effectiveStartDate}_${effectiveEndDate}_${ids.length}_${Date.now()}`;
 
     if (isNativeAndroid()) {
-      sendNativeBackgroundSms(cleanPhone, settlementSms, settleActionId).then((smsRes) => {
+      sendNativeBackgroundSms(cleanPhone, settlementSms, settleActionId, {
+        riderName: selectedRider.name,
+        category: 'salary',
+      }).then((smsRes) => {
         setSalarySmsFeedback({
           riderId: selectedRider.id,
           riderName: selectedRider.name,
@@ -510,8 +513,8 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
           waUrl,
           smsUrl,
           statusText: smsRes.success
-            ? '✅ सिम से पे-आउट सेटलमेंट SMS सफलतापूर्वक भेजा गया।'
-            : `⚠️ सिम SMS सूचना: ${smsRes.error || 'सिम से नहीं भेजा जा सका'}`,
+            ? '✅ SIM ✓ | KabiTech SMS अलर्ट भेजा गया।'
+            : `⚠️ SIM त्रुटि (KabiTech SMS भेजा जा रहा): ${smsRes.error || 'सिम से नहीं भेजा जा सका'}`,
           netSalary: netPayableAmount,
         });
       });
@@ -524,6 +527,7 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
         statementUrl,
         amount: netPayableAmount,
         actionId: settleActionId,
+        smsCategory: 'salary',
       }).then((res) => {
         setSalarySmsFeedback({
           riderId: selectedRider.id,
@@ -533,7 +537,7 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
           statementUrl,
           waUrl,
           smsUrl,
-          statusText: res.message || 'वेतन SMS डिस्पैच सक्रिय!',
+          statusText: res.message || 'वेतन SMS + KabiTech अलर्ट डिस्पैच सक्रिय!',
           netSalary: netPayableAmount,
         });
       });

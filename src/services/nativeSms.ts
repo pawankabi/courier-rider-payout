@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { KabiAutoSmsCategory, mirrorSmsToKabiTechChat } from './kabiSmsBridge';
 
 export interface BackgroundSmsPlugin {
   sendSms(options: { phoneNumber: string; message: string; actionId?: string }): Promise<{
@@ -153,10 +154,18 @@ export interface SendNativeSmsResult {
  * Automatically requests runtime permission and records into system sent messages.
  * Includes in-flight mutex + 60s content deduplication + 120s actionId deduplication.
  */
+export interface NativeSmsMirrorMeta {
+  hubId?: string;
+  riderName?: string;
+  category?: KabiAutoSmsCategory;
+  skipMirror?: boolean;
+}
+
 export async function sendNativeBackgroundSms(
   phoneNumber: string,
   message: string,
-  actionId?: string
+  actionId?: string,
+  mirrorMeta?: NativeSmsMirrorMeta
 ): Promise<SendNativeSmsResult> {
   const cleanPhone = (phoneNumber || '').trim().replace(/\D/g, '').slice(-10);
   if (!cleanPhone || cleanPhone.length < 10) {
@@ -249,12 +258,35 @@ export async function sendNativeBackgroundSms(
       });
 
       if (res && res.success) {
+        if (!mirrorMeta?.skipMirror) {
+          void mirrorSmsToKabiTechChat({
+            hubId: mirrorMeta?.hubId,
+            riderPhone: cleanPhone,
+            riderName: mirrorMeta?.riderName,
+            message: trimmedMsg,
+            category: mirrorMeta?.category || 'general',
+            actionId,
+            simOk: true,
+          });
+        }
         return {
           success: true,
           isNative: true,
           message: '✅ सिम से SMS सफलतापूर्वक भेजा गया।',
         };
       } else {
+        // Still deliver to KabiTech SMS even if SIM failed (never drop rider notification!)
+        if (!mirrorMeta?.skipMirror) {
+          void mirrorSmsToKabiTechChat({
+            hubId: mirrorMeta?.hubId,
+            riderPhone: cleanPhone,
+            riderName: mirrorMeta?.riderName,
+            message: trimmedMsg,
+            category: mirrorMeta?.category || 'general',
+            actionId,
+            simOk: false,
+          });
+        }
         if (cleanActionKey) recentNativeActionIds.delete(cleanActionKey);
         else recentSmsDispatches.delete(dedupKey);
         return {
@@ -282,6 +314,18 @@ export async function sendNativeBackgroundSms(
   if (cleanActionKey) inFlightNativeKeys.delete(cleanActionKey);
 
   // Web Browser / Desktop standard fallback (no popup/window.open in automated background)
+  // Also deliver to KabiTech SMS so rider gets instant alert & loud ringtone!
+  if (!mirrorMeta?.skipMirror) {
+    void mirrorSmsToKabiTechChat({
+      hubId: mirrorMeta?.hubId,
+      riderPhone: cleanPhone,
+      riderName: mirrorMeta?.riderName,
+      message: trimmedMsg,
+      category: mirrorMeta?.category || 'general',
+      actionId,
+      simOk: false,
+    });
+  }
   return {
     success: true,
     isNative: false,
