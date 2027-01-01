@@ -5,7 +5,7 @@
   "server": {
     "androidScheme": "https",
     "hostname": "cod-entry-rider.firebaseapp.com",
-    "cleartext": true,
+    "cleartext": false,
     "allowNavigation": [
       "*.firebaseapp.com",
       "*.googleapis.com",

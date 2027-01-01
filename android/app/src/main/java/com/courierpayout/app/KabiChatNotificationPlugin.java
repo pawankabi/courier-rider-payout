@@ -118,6 +118,28 @@ public class KabiChatNotificationPlugin extends Plugin {
         manager.createNotificationChannel(channel);
     }
 
+    public static synchronized boolean shouldSuppressDuplicateAlert(
+        Context context,
+        String chatId,
+        String messageText
+    ) {
+        if (context == null) return false;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        String key = (chatId != null ? chatId.trim() : "") + ":::" + (messageText != null ? messageText.trim() : "");
+        if (key.equals(":::")) return false;
+        long now = System.currentTimeMillis();
+        String lastKey = prefs.getString("lastAlertDedupeKey", "");
+        long lastAt = prefs.getLong("lastAlertDedupeAt", 0L);
+        if (key.equals(lastKey) && (now - lastAt) < 3500L) {
+            return true;
+        }
+        prefs.edit()
+            .putString("lastAlertDedupeKey", key)
+            .putLong("lastAlertDedupeAt", now)
+            .apply();
+        return false;
+    }
+
     public static void postSystemMessageNotification(
         Context context,
         String senderName,
@@ -129,6 +151,10 @@ public class KabiChatNotificationPlugin extends Plugin {
         if (context == null) return;
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+
+        if (!silent && shouldSuppressDuplicateAlert(context, chatId, messageText)) {
             return;
         }
 
@@ -181,6 +207,7 @@ public class KabiChatNotificationPlugin extends Plugin {
             builder.setSilent(true);
             builder.setOnlyAlertOnce(true);
         } else {
+            builder.setOnlyAlertOnce(false);
             builder.setSound(loudSound);
             builder.setVibrate(LOUD_VIBRATION_PATTERN);
             builder.setDefaults(NotificationCompat.DEFAULT_LIGHTS);
@@ -325,6 +352,12 @@ public class KabiChatNotificationPlugin extends Plugin {
     @PluginMethod
     public void getFcmToken(final PluginCall call) {
         try {
+            if (FirebaseApp.getApps(getContext()).isEmpty()) {
+                try {
+                    FirebaseApp.initializeApp(getContext());
+                } catch (Throwable ignored) {
+                }
+            }
             if (FirebaseApp.getApps(getContext()).isEmpty()) {
                 JSObject ret = new JSObject();
                 ret.put("token", "");

@@ -21,6 +21,7 @@ const PUSH_API_URL = isNativeAndroid()
   : '/api/send-fcm';
 
 const TOKEN_CACHE_TTL_MS = 30_000;
+const EMPTY_TOKEN_CACHE_TTL_MS = 3_000;
 const MAX_TOKENS_PER_PARTICIPANT = 5;
 
 interface CachedTokens {
@@ -157,8 +158,11 @@ async function fetchParticipantTokens(hubId: string, participantId: string): Pro
   const cacheKey = `${hubId}:::${participantId}`;
   const now = Date.now();
   const cached = recipientTokenCache.get(cacheKey);
-  if (cached && now - cached.fetchedAt < TOKEN_CACHE_TTL_MS) {
-    return cached.tokens;
+  if (cached) {
+    const ttl = cached.tokens.length > 0 ? TOKEN_CACHE_TTL_MS : EMPTY_TOKEN_CACHE_TTL_MS;
+    if (now - cached.fetchedAt < ttl) {
+      return cached.tokens;
+    }
   }
 
   try {

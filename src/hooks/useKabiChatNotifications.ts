@@ -66,11 +66,26 @@ export function useKabiChatNotifications({
 
     // Register FCM instant-push token when google-services.json is present
     // (automatically cancels redundant 15-min JobScheduler polling to save Firestore reads!)
+    let retryTimer: number | undefined;
+    let cancelled = false;
     void registerKabiFcmPushToken({
       hubId,
       participantId: myId,
       name: me.name,
       role: me.role,
+    }).then((res) => {
+      if (!res?.registered && !cancelled) {
+        retryTimer = window.setTimeout(() => {
+          if (!cancelled) {
+            void registerKabiFcmPushToken({
+              hubId,
+              participantId: myId,
+              name: me.name,
+              role: me.role,
+            });
+          }
+        }, 5000);
+      }
     });
 
     let removeListener: (() => void) | undefined;
@@ -93,6 +108,10 @@ export function useKabiChatNotifications({
       .catch(() => {});
 
     return () => {
+      cancelled = true;
+      if (retryTimer !== undefined) {
+        window.clearTimeout(retryTimer);
+      }
       removeListener?.();
     };
   }, [hubId, myId, me?.name, me?.role]);

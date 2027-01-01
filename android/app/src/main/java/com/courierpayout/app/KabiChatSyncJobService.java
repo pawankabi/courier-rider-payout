@@ -61,14 +61,30 @@ public class KabiChatSyncJobService extends JobService {
                 + Uri.encode(databaseId)
                 + "/documents/hubs/"
                 + Uri.encode(hubId)
-                + "/kabi_chats?pageSize=60"
-                + (apiKey.isEmpty() ? "" : "&key=" + Uri.encode(apiKey));
+                + ":runQuery"
+                + (apiKey.isEmpty() ? "" : "?key=" + Uri.encode(apiKey));
+
+            JSONObject fromObj = new JSONObject();
+            fromObj.put("collectionId", "kabi_chats");
+            JSONArray fromArr = new JSONArray();
+            fromArr.put(fromObj);
+            JSONObject structuredQuery = new JSONObject();
+            structuredQuery.put("from", fromArr);
+            structuredQuery.put("limit", 60);
+            JSONObject queryPayload = new JSONObject();
+            queryPayload.put("structuredQuery", structuredQuery);
+            byte[] payloadBytes = queryPayload.toString().getBytes(StandardCharsets.UTF_8);
 
             URL url = new URL(urlStr);
             conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("GET");
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(10000);
+            try (java.io.OutputStream os = conn.getOutputStream()) {
+                os.write(payloadBytes);
+            }
 
             int code = conn.getResponseCode();
             if (code != 200) return;
@@ -83,9 +99,8 @@ public class KabiChatSyncJobService extends JobService {
                 }
             }
 
-            JSONObject root = new JSONObject(sb.toString());
-            JSONArray docs = root.optJSONArray("documents");
-            if (docs == null || docs.length() == 0) return;
+            JSONArray results = new JSONArray(sb.toString());
+            if (results.length() == 0) return;
 
             int totalUnread = 0;
             long newestAt = lastNotifiedAt;
@@ -93,8 +108,10 @@ public class KabiChatSyncJobService extends JobService {
             String newestText = "नया मैसेज आया है";
             String newestChatId = "";
 
-            for (int i = 0; i < docs.length(); i++) {
-                JSONObject docObj = docs.optJSONObject(i);
+            for (int i = 0; i < results.length(); i++) {
+                JSONObject rowObj = results.optJSONObject(i);
+                if (rowObj == null) continue;
+                JSONObject docObj = rowObj.optJSONObject("document");
                 if (docObj == null) continue;
                 JSONObject fields = docObj.optJSONObject("fields");
                 if (fields == null) continue;

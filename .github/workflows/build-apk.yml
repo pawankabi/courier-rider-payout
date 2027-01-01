@@ -78,6 +78,25 @@ jobs:
           echo "Verified Admin Assets: $(ls -1 android/app/src/admin/assets/public | wc -l) entries."
           echo "Verified Rider Assets: $(ls -1 android/app/src/rider/assets/public | wc -l) entries."
 
+      - name: Verify Firebase google-services.json for Instant FCM Push
+        run: |
+          if [ ! -f "android/app/google-services.json" ]; then
+            echo "❌ Fatal Error: android/app/google-services.json is missing! Instant FCM push notifications will NOT work."
+            exit 1
+          fi
+          node -e '
+            const fs = require("fs");
+            const gs = JSON.parse(fs.readFileSync("android/app/google-services.json", "utf8"));
+            const pkgs = (gs.client || []).map(c => c.client_info && c.client_info.android_client_info && c.client_info.android_client_info.package_name);
+            for (const reqPkg of ["com.courierpayout.pro", "com.courierpayout.rider"]) {
+              if (!pkgs.includes(reqPkg)) {
+                console.error("❌ google-services.json missing package:", reqPkg);
+                process.exit(1);
+              }
+            }
+            console.log("✅ Verified google-services.json contains both Admin & Rider packages for FCM!");
+          '
+
       - name: Setup Keystores (Admin Play Store & Rider Legacy)
         run: |
           mkdir -p android/app/keystore

@@ -1,7 +1,9 @@
 package com.courierpayout.app;
 
+import android.app.job.JobScheduler;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.PowerManager;
 import com.google.firebase.messaging.FirebaseMessagingService;
 import com.google.firebase.messaging.RemoteMessage;
 import java.util.Map;
@@ -28,6 +30,15 @@ public class KabiFcmMessagingService extends FirebaseMessagingService {
             .putString("fcmToken", token.trim())
             .putBoolean("hasFcmToken", true)
             .apply();
+
+        // Cancel redundant 15-min polling once FCM token is active
+        try {
+            JobScheduler scheduler = (JobScheduler) getSystemService(Context.JOB_SCHEDULER_SERVICE);
+            if (scheduler != null) {
+                scheduler.cancel(KabiChatNotificationPlugin.SYNC_JOB_ID);
+            }
+        } catch (Exception ignored) {
+        }
 
         // Notify live JS layer if app is currently open
         KabiChatNotificationPlugin.notifyTokenRefreshed(token.trim());
@@ -76,13 +87,32 @@ public class KabiFcmMessagingService extends FirebaseMessagingService {
         boolean alertMuted = prefs.getBoolean("alertMuted", false);
         prefs.edit().putLong("lastNotifiedAt", System.currentTimeMillis()).apply();
 
-        KabiChatNotificationPlugin.postSystemMessageNotification(
-            getApplicationContext(),
-            senderName,
-            messageText,
-            chatId,
-            totalUnread,
-            alertMuted
-        );
+        PowerManager.WakeLock wakeLock = null;
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "courierpayout:fcm_alert");
+                wakeLock.acquire(3500L);
+            }
+        } catch (Exception ignored) {
+        }
+
+        try {
+            KabiChatNotificationPlugin.postSystemMessageNotification(
+                getApplicationContext(),
+                senderName,
+                messageText,
+                chatId,
+                totalUnread,
+                alertMuted
+            );
+        } finally {
+            try {
+                if (wakeLock != null && wakeLock.isHeld()) {
+                    wakeLock.release();
+                }
+            } catch (Exception ignored) {
+            }
+        }
     }
 }
