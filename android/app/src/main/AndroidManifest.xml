@@ -47,7 +47,7 @@
         </service>
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
-            android:value="kabitech_sms_alerts_v2" />
+            android:value="kabitech_sms_alerts_v3" />
     </application>
 
     <!-- Permissions -->

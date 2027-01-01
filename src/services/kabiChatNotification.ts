@@ -110,9 +110,14 @@ export function initKabiAudioUnlock(): void {
   window.addEventListener('keydown', unlock, { passive: true });
 }
 
+let sharedAlertAudio: HTMLAudioElement | null = null;
+const CUSTOM_ALERT_AUDIO_URL = '/sounds/kabitech_loud_alert.wav';
+const LOUD_VIBRATE_PATTERN = [520, 140, 520, 140, 520, 140, 520, 140, 750];
+
 /**
- * Plays a loud, unmistakable multi-pulse ringtone (much louder and longer than a regular SMS ping)
- * through a DynamicsCompressorNode for clear loudness without clipping, plus strong vibration.
+ * Plays our exact mastered 4.65s loud custom SMS alert audio (/sounds/kabitech_loud_alert.wav)
+ * with synced ~4.4s vibration on Web/Desktop. On native Android, native channel v3 + MediaPlayer
+ * handles playback to prevent any double sound or calling-ringtone mixing.
  */
 export function playKabiSmsReceiveTone(options?: {
   forceLoud?: boolean;
@@ -122,105 +127,91 @@ export function playKabiSmsReceiveTone(options?: {
     return;
   }
 
-  const useLoud = options?.forceLoud ?? isKabiLoudRingtoneEnabled();
-
-  try {
-    const ctx = getAudioContext();
-    if (ctx) {
-      const now = ctx.currentTime;
-
-      // Compressor + master gain makes ringtone clearly louder than standard SMS pings without distortion
-      const compressor = ctx.createDynamicsCompressor();
-      compressor.threshold.setValueAtTime(-16, now);
-      compressor.knee.setValueAtTime(12, now);
-      compressor.ratio.setValueAtTime(6, now);
-      compressor.attack.setValueAtTime(0.003, now);
-      compressor.release.setValueAtTime(0.14, now);
-
-      const masterGain = ctx.createGain();
-      masterGain.gain.setValueAtTime(useLoud ? 0.95 : 0.45, now);
-
-      compressor.connect(masterGain);
-      masterGain.connect(ctx.destination);
-
-      const playRichTone = (freq: number, startOffset: number, duration: number, peakGain: number) => {
-        const osc = ctx.createOscillator();
-        const harmonic = ctx.createOscillator();
-        const third = ctx.createOscillator();
-        const gain = ctx.createGain();
-        const harmGain = ctx.createGain();
-        const thirdGain = ctx.createGain();
-
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(freq, now + startOffset);
-
-        harmonic.type = 'sine';
-        harmonic.frequency.setValueAtTime(freq * 1.5, now + startOffset);
-
-        third.type = 'sine';
-        third.frequency.setValueAtTime(freq * 2, now + startOffset);
-
-        gain.gain.setValueAtTime(0.0001, now + startOffset);
-        gain.gain.exponentialRampToValueAtTime(peakGain, now + startOffset + 0.015);
-        gain.gain.setValueAtTime(peakGain * 0.85, now + startOffset + duration * 0.6);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + duration);
-
-        harmGain.gain.setValueAtTime(0.0001, now + startOffset);
-        harmGain.gain.exponentialRampToValueAtTime(peakGain * 0.35, now + startOffset + 0.012);
-        harmGain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + duration * 0.8);
-
-        thirdGain.gain.setValueAtTime(0.0001, now + startOffset);
-        thirdGain.gain.exponentialRampToValueAtTime(peakGain * 0.25, now + startOffset + 0.012);
-        thirdGain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + duration * 0.65);
-
-        osc.connect(gain);
-        harmonic.connect(harmGain);
-        third.connect(thirdGain);
-        gain.connect(compressor);
-        harmGain.connect(compressor);
-        thirdGain.connect(compressor);
-
-        osc.start(now + startOffset);
-        harmonic.start(now + startOffset);
-        third.start(now + startOffset);
-        osc.stop(now + startOffset + duration + 0.03);
-        harmonic.stop(now + startOffset + duration + 0.03);
-        third.stop(now + startOffset + duration + 0.03);
-      };
-
-      // 3-pulse loud ringtone (~2.4 seconds total) — unmistakable in noisy hub environments!
-      const pulses = useLoud ? [0, 0.78, 1.56] : [0, 0.78];
-      for (const offset of pulses) {
-        playRichTone(880, offset, 0.22, 0.65);         // A5
-        playRichTone(1174.66, offset + 0.14, 0.24, 0.7); // D6
-        playRichTone(1396.91, offset + 0.28, 0.34, 0.68); // F6 bright ring
-      }
-    }
-  } catch {
-    // Ignore audio context block on locked browsers
-  }
-
   try {
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate(useLoud ? [450, 120, 450, 120, 600] : [220, 100, 220]);
+      navigator.vibrate(LOUD_VIBRATE_PATTERN);
     }
   } catch {
     // Vibration not available
   }
+
+  if (typeof window !== 'undefined' && typeof Audio !== 'undefined') {
+    try {
+      if (sharedAlertAudio) {
+        sharedAlertAudio.pause();
+        sharedAlertAudio.currentTime = 0;
+      } else {
+        sharedAlertAudio = new Audio(CUSTOM_ALERT_AUDIO_URL);
+        sharedAlertAudio.preload = 'auto';
+      }
+      sharedAlertAudio.volume = 1.0;
+      const playPromise = sharedAlertAudio.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {
+          playFallbackWebSynthTone();
+        });
+      }
+      return;
+    } catch {
+      // Fall through to Web Audio fallback
+    }
+  }
+
+  playFallbackWebSynthTone();
+}
+
+function playFallbackWebSynthTone(): void {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.setValueAtTime(-16, now);
+    compressor.ratio.setValueAtTime(6, now);
+    const masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(0.95, now);
+    compressor.connect(masterGain);
+    masterGain.connect(ctx.destination);
+
+    const playNote = (freq: number, start: number, dur: number) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + start);
+      gain.gain.setValueAtTime(0.0001, now + start);
+      gain.gain.exponentialRampToValueAtTime(0.75, now + start + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + start + dur);
+      osc.connect(gain);
+      gain.connect(compressor);
+      osc.start(now + start);
+      osc.stop(now + start + dur + 0.02);
+    };
+
+    for (const s of [0, 1.12, 2.24, 3.36]) {
+      playNote(783.99, s, 0.28);
+      playNote(1046.5, s + 0.13, 0.30);
+      playNote(1318.51, s + 0.26, 0.34);
+      playNote(1567.98, s + 0.41, 0.48);
+    }
+  } catch {
+    // Ignore blocked audio contexts
+  }
 }
 
 /**
- * Plays a loud test ringtone (bypassing mute) so rider/admin can verify volume immediately.
+ * Plays our exact loud 4.65s custom ringtone + strong vibration (bypassing mute)
+ * so rider/admin can verify the exact real alert immediately with zero double sound.
  */
 export async function testKabiLoudRingtone(): Promise<void> {
-  playKabiSmsReceiveTone({ forceLoud: true, bypassMute: true });
   if (isNativeAndroid()) {
     try {
       await KabiChatNotification.testLoudRingtone?.();
+      return;
     } catch {
-      // Graceful no-op on older APKs without this method
+      // Fallback only if older APK lacks native plugin method
     }
   }
+  playKabiSmsReceiveTone({ forceLoud: true, bypassMute: true });
 }
 
 /**
@@ -351,8 +342,11 @@ export async function triggerIncomingKabiNotification(params: {
   const { senderName, messageText, chatId, totalUnread, playAudioTone, showSystemBanner } = params;
 
   const muted = isKabiAlertMuted();
+  const useNativeAlertAudio = isNativeAndroid() && showSystemBanner;
 
-  if (playAudioTone && !muted) {
+  // On native Android with system banner, let native channel v3 + R.raw.kabitech_loud_alert
+  // play the SINGLE loud 4.65s custom sound & strong vibration (zero double-sound mixing!).
+  if (playAudioTone && !muted && !useNativeAlertAudio) {
     playKabiSmsReceiveTone();
   }
 
@@ -371,6 +365,9 @@ export async function triggerIncomingKabiNotification(params: {
       });
       return;
     } catch {
+      if (playAudioTone && !muted) {
+        playKabiSmsReceiveTone();
+      }
       // Fall through to web notification fallback
     }
   }

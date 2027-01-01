@@ -13,12 +13,17 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.media.AudioAttributes;
-import android.media.Ringtone;
+import android.media.AudioManager;
+import android.media.MediaPlayer;
 import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.VibrationAttributes;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
@@ -43,14 +48,19 @@ import com.getcapacitor.annotation.PermissionCallback;
     }
 )
 public class KabiChatNotificationPlugin extends Plugin {
-    public static final String CHANNEL_ID_OLD = "kabitech_sms_alerts_v1";
-    public static final String CHANNEL_ID = "kabitech_sms_alerts_v2";
-    public static final String CHANNEL_NAME = "KabiTech SMS (Loud Ringtone Alert)";
+    public static final String CHANNEL_ID_V1 = "kabitech_sms_alerts_v1";
+    public static final String CHANNEL_ID_V2 = "kabitech_sms_alerts_v2";
+    public static final String CHANNEL_ID = "kabitech_sms_alerts_v3";
+    public static final String CHANNEL_NAME = "KabiTech SMS (Custom Loud 4.6s Alert)";
     public static final String PREFS_NAME = "kabitech_sms_sync_prefs";
     public static final int SUMMARY_NOTIFICATION_ID = 418400;
     public static final int SYNC_JOB_ID = 418499;
-    private static final long[] LOUD_VIBRATION_PATTERN = new long[] { 0, 500, 160, 500, 160, 650 };
+    // Strong ~4.4s vibration pattern synced with the 4 ascending pulses of kabitech_loud_alert.wav
+    private static final long[] LOUD_VIBRATION_PATTERN = new long[] { 0, 520, 140, 520, 140, 520, 140, 520, 140, 750 };
+    private static final int[] LOUD_VIBRATION_AMPLITUDES = new int[] { 0, 255, 0, 255, 0, 255, 0, 255, 0, 255 };
     private static volatile KabiChatNotificationPlugin activeInstance = null;
+    private static volatile MediaPlayer activeAlertPlayer = null;
+    private static final Object PLAYER_LOCK = new Object();
 
     public static void notifyTokenRefreshed(String token) {
         KabiChatNotificationPlugin inst = activeInstance;
@@ -61,15 +71,173 @@ public class KabiChatNotificationPlugin extends Plugin {
         }
     }
 
-    private static Uri getLoudAlertSoundUri() {
-        Uri sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
-        if (sound == null) {
-            sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+    /**
+     * Always returns our bundled custom 4.65s loud SMS alert sound (NEVER the phone's calling ringtone!).
+     */
+    private static Uri getCustomAlertSoundUri(Context context) {
+        if (context != null) {
+            try {
+                return Uri.parse("android.resource://" + context.getPackageName() + "/" + R.raw.kabitech_loud_alert);
+            } catch (Exception ignored) {
+            }
         }
-        if (sound == null) {
-            sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+        return RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+    }
+
+    private static boolean isInPhoneCall(Context context) {
+        if (context == null) return false;
+        try {
+            AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return false;
+            int mode = am.getMode();
+            return mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION;
+        } catch (Exception ignored) {
+            return false;
         }
-        return sound;
+    }
+
+    /**
+     * Triggers a powerful ~4.4s vibration that works even when phone is on SILENT mode or during a call.
+     */
+    public static void triggerStrongVibration(Context context) {
+        if (context == null) return;
+        try {
+            Vibrator vibrator = null;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                VibratorManager vm = (VibratorManager) context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                if (vm != null) {
+                    vibrator = vm.getDefaultVibrator();
+                }
+            } else {
+                vibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
+            }
+            if (vibrator == null || !vibrator.hasVibrator()) return;
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                VibrationEffect effect = vibrator.hasAmplitudeControl()
+                    ? VibrationEffect.createWaveform(LOUD_VIBRATION_PATTERN, LOUD_VIBRATION_AMPLITUDES, -1)
+                    : VibrationEffect.createWaveform(LOUD_VIBRATION_PATTERN, -1);
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    VibrationAttributes attrs = new VibrationAttributes.Builder()
+                        .setUsage(VibrationAttributes.USAGE_ALARM)
+                        .build();
+                    vibrator.vibrate(effect, attrs);
+                } else {
+                    AudioAttributes audioAttrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build();
+                    vibrator.vibrate(effect, audioAttrs);
+                }
+            } else {
+                vibrator.vibrate(LOUD_VIBRATION_PATTERN, -1);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static void stopActiveAlertPlayer() {
+        synchronized (PLAYER_LOCK) {
+            if (activeAlertPlayer != null) {
+                try {
+                    if (activeAlertPlayer.isPlaying()) {
+                        activeAlertPlayer.stop();
+                    }
+                } catch (Exception ignored) {
+                }
+                try {
+                    activeAlertPlayer.release();
+                } catch (Exception ignored) {
+                }
+                activeAlertPlayer = null;
+            }
+        }
+    }
+
+    /**
+     * Plays our exact bundled 4.65s custom loud alert via MediaPlayer.
+     * Used for the Test Ringtone button AND when an SMS arrives during an active phone call
+     * (so Android doesn't suppress the notification sound while the user is talking).
+     */
+    public static boolean playCustomAlertSound(Context context, boolean isTestMode, boolean inCallMode) {
+        if (context == null) return false;
+        stopActiveAlertPlayer();
+        try {
+            Uri uri = getCustomAlertSoundUri(context);
+            if (uri == null) return false;
+
+            final MediaPlayer mp = new MediaPlayer();
+            AudioAttributes.Builder ab = new AudioAttributes.Builder()
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION);
+            if (isTestMode) {
+                ab.setUsage(AudioAttributes.USAGE_ALARM);
+            } else if (inCallMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ab.setUsage(AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT);
+            } else {
+                ab.setUsage(AudioAttributes.USAGE_NOTIFICATION);
+            }
+            mp.setAudioAttributes(ab.build());
+            mp.setDataSource(context, uri);
+            mp.setLooping(false);
+            float vol = inCallMode ? 0.85f : 1.0f;
+            mp.setVolume(vol, vol);
+            mp.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+                @Override
+                public void onCompletion(MediaPlayer player) {
+                    synchronized (PLAYER_LOCK) {
+                        if (activeAlertPlayer == player) {
+                            activeAlertPlayer = null;
+                        }
+                    }
+                    try {
+                        player.release();
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
+            mp.setOnErrorListener(new MediaPlayer.OnErrorListener() {
+                @Override
+                public boolean onError(MediaPlayer player, int what, int extra) {
+                    synchronized (PLAYER_LOCK) {
+                        if (activeAlertPlayer == player) {
+                            activeAlertPlayer = null;
+                        }
+                    }
+                    try {
+                        player.release();
+                    } catch (Exception ignored) {
+                    }
+                    return true;
+                }
+            });
+            mp.prepare();
+            synchronized (PLAYER_LOCK) {
+                activeAlertPlayer = mp;
+            }
+            mp.start();
+            // Safety cleanup after 6 seconds in case completion callback is delayed
+            new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    synchronized (PLAYER_LOCK) {
+                        if (activeAlertPlayer == mp) {
+                            try {
+                                if (mp.isPlaying()) mp.stop();
+                            } catch (Exception ignored) {}
+                            try {
+                                mp.release();
+                            } catch (Exception ignored) {}
+                            activeAlertPlayer = null;
+                        }
+                    }
+                }
+            }, 6000);
+            return true;
+        } catch (Exception ignored) {
+            stopActiveAlertPlayer();
+            return false;
+        }
     }
 
     @Override
@@ -84,20 +252,22 @@ public class KabiChatNotificationPlugin extends Plugin {
         NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (manager == null) return;
 
-        // Cleanly retire old quiet channel so existing phones immediately switch to loud v2 channel
-        try {
-            if (manager.getNotificationChannel(CHANNEL_ID_OLD) != null) {
-                manager.deleteNotificationChannel(CHANNEL_ID_OLD);
+        // Cleanly retire old v1 & v2 channels (v2 used phone's calling TYPE_RINGTONE!)
+        for (String oldId : new String[] { CHANNEL_ID_V1, CHANNEL_ID_V2 }) {
+            try {
+                if (manager.getNotificationChannel(oldId) != null) {
+                    manager.deleteNotificationChannel(oldId);
+                }
+            } catch (Exception ignored) {
             }
-        } catch (Exception ignored) {
         }
 
         NotificationChannel existing = manager.getNotificationChannel(CHANNEL_ID);
         if (existing != null) return;
 
-        Uri loudSound = getLoudAlertSoundUri();
+        Uri customSound = getCustomAlertSoundUri(context);
         AudioAttributes audioAttributes = new AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build();
 
@@ -106,13 +276,13 @@ public class KabiChatNotificationPlugin extends Plugin {
             CHANNEL_NAME,
             NotificationManager.IMPORTANCE_HIGH
         );
-        channel.setDescription("Loud ringtone alerts, strong vibration, and unread badge for KabiTech Solution SMS");
+        channel.setDescription("Custom loud 4.6s SMS alert sound and strong vibration for KabiTech Solution SMS");
         channel.enableLights(true);
         channel.setLightColor(Color.parseColor("#008069"));
         channel.enableVibration(true);
         channel.setVibrationPattern(LOUD_VIBRATION_PATTERN);
         channel.setShowBadge(true);
-        channel.setSound(loudSound, audioAttributes);
+        channel.setSound(customSound, audioAttributes);
         channel.setLockscreenVisibility(android.app.Notification.VISIBILITY_PUBLIC);
 
         manager.createNotificationChannel(channel);
@@ -130,7 +300,7 @@ public class KabiChatNotificationPlugin extends Plugin {
         long now = System.currentTimeMillis();
         String lastKey = prefs.getString("lastAlertDedupeKey", "");
         long lastAt = prefs.getLong("lastAlertDedupeAt", 0L);
-        if (key.equals(lastKey) && (now - lastAt) < 3500L) {
+        if (key.equals(lastKey) && (now - lastAt) < 4000L) {
             return true;
         }
         prefs.edit()
@@ -175,7 +345,7 @@ public class KabiChatNotificationPlugin extends Plugin {
         }
         PendingIntent contentIntent = PendingIntent.getActivity(context, 4184, launchIntent, pendingFlags);
 
-        Uri loudSound = getLoudAlertSoundUri();
+        Uri customSound = getCustomAlertSoundUri(context);
         String safeTitle = (senderName != null && !senderName.trim().isEmpty())
             ? senderName.trim()
             : "KabiTech Solution SMS";
@@ -187,6 +357,19 @@ public class KabiChatNotificationPlugin extends Plugin {
         String subText = badgeNum == 1
             ? "KabiTech Solution SMS • 1 अपठित"
             : "KabiTech Solution SMS • " + badgeNum + " अपठित";
+
+        boolean inCall = !silent && isInPhoneCall(context);
+        boolean isRingerSilentOrVibrate = false;
+        try {
+            AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+            if (am != null) {
+                int ringerMode = am.getRingerMode();
+                isRingerSilentOrVibrate =
+                    ringerMode == AudioManager.RINGER_MODE_SILENT ||
+                    ringerMode == AudioManager.RINGER_MODE_VIBRATE;
+            }
+        } catch (Exception ignored) {
+        }
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(context.getApplicationInfo().icon)
@@ -208,7 +391,13 @@ public class KabiChatNotificationPlugin extends Plugin {
             builder.setOnlyAlertOnce(true);
         } else {
             builder.setOnlyAlertOnce(false);
-            builder.setSound(loudSound);
+            if (!inCall && !isRingerSilentOrVibrate) {
+                // Single clean playback via v3 notification channel (Android 8+ uses channel URI)
+                builder.setSound(customSound);
+            } else {
+                // Avoid channel conflict when in-call MediaPlayer handles audio or phone is on Silent
+                builder.setSilent(true);
+            }
             builder.setVibrate(LOUD_VIBRATION_PATTERN);
             builder.setDefaults(NotificationCompat.DEFAULT_LIGHTS);
         }
@@ -217,6 +406,17 @@ public class KabiChatNotificationPlugin extends Plugin {
             NotificationManagerCompat.from(context).notify(SUMMARY_NOTIFICATION_ID, builder.build());
         } catch (SecurityException ignored) {
             // Permission not granted
+        }
+
+        if (!silent) {
+            // Always fire powerful ~4.4s vibration (works even in Silent mode & during phone calls!)
+            triggerStrongVibration(context);
+
+            // If user is currently on a SIM or WhatsApp/VoIP call and phone is not on Silent,
+            // play our custom 4.65s alert directly so Android doesn't drop it during the call!
+            if (inCall && !isRingerSilentOrVibrate) {
+                playCustomAlertSound(context, false, true);
+            }
         }
     }
 
@@ -410,32 +610,8 @@ public class KabiChatNotificationPlugin extends Plugin {
 
     @PluginMethod
     public void testLoudRingtone(PluginCall call) {
-        boolean played = false;
-        try {
-            Uri uri = getLoudAlertSoundUri();
-            if (uri != null) {
-                final Ringtone r = RingtoneManager.getRingtone(getContext(), uri);
-                if (r != null) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                        r.setAudioAttributes(new AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build());
-                    }
-                    r.play();
-                    played = true;
-                    new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
-                        @Override
-                        public void run() {
-                            try {
-                                if (r.isPlaying()) r.stop();
-                            } catch (Exception ignored) {}
-                        }
-                    }, 3000);
-                }
-            }
-        } catch (Exception ignored) {
-        }
+        triggerStrongVibration(getContext());
+        boolean played = playCustomAlertSound(getContext(), true, false);
         JSObject ret = new JSObject();
         ret.put("played", played);
         call.resolve(ret);

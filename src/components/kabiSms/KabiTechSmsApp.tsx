@@ -259,7 +259,7 @@ export const KabiTechSmsApp: React.FC<KabiTechSmsAppProps> = ({
 
   const handleTestLoudRingtone = () => {
     void testKabiLoudRingtone();
-    showTempToast('🔔 तेज़ रिंगटोन टेस्ट बज रहा है...');
+    showTempToast('🔔 4.6 सेकंड तेज़ रिंगटोन + वाइब्रेशन टेस्ट चल रहा है...');
   };
 
   // Composer & Message interaction states

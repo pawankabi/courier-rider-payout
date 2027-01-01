@@ -92,7 +92,7 @@ public class KabiFcmMessagingService extends FirebaseMessagingService {
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
             if (pm != null) {
                 wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "courierpayout:fcm_alert");
-                wakeLock.acquire(3500L);
+                wakeLock.acquire(5500L);
             }
         } catch (Exception ignored) {
         }
