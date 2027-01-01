@@ -69,6 +69,13 @@ export function handleKabiFirestoreError(
 }
 
 export const ADMIN_PARTICIPANT_ID = 'admin';
+export const MASTER_ADMIN_EMAIL = 'pawankabiseraikella@gmail.com';
+export const MASTER_ADMIN_NAME = 'Pawan Kabi';
+export const MASTER_ADMIN_PARTICIPANT_ID = 'master_pawan_kabi';
+
+export function isMasterAdminEmail(email?: string | null): boolean {
+  return (email || '').trim().toLowerCase() === MASTER_ADMIN_EMAIL;
+}
 
 export interface KabiParticipant {
   id: string;
@@ -76,6 +83,15 @@ export interface KabiParticipant {
   phone?: string;
   role: 'admin' | 'rider' | 'staff';
   riderDocId?: string;
+  isVerified?: boolean;
+}
+
+export function isVerifiedKabiParticipant(
+  participant?: Partial<KabiParticipant> | null
+): boolean {
+  if (!participant) return false;
+  if (participant.id === MASTER_ADMIN_PARTICIPANT_ID) return true;
+  return Boolean(participant.isVerified && participant.role === 'admin');
 }
 
 export interface KabiChat {
@@ -117,6 +133,7 @@ export interface KabiMessage {
   senderId: string;
   senderName: string;
   senderRole: 'admin' | 'rider' | 'staff';
+  senderVerified?: boolean;
   text: string;
   type: 'text' | 'image' | 'video' | 'audio' | 'system';
   imageDataUrl?: string;
@@ -205,6 +222,7 @@ export function getChatDisplayTitle(chat: KabiChat, myId: string): string {
   const otherId = chat.participantIds.find((id) => id !== myId) || chat.participantIds[0];
   const otherProfile = otherId ? chat.participantProfiles?.[otherId] : undefined;
   if (otherProfile?.name) return otherProfile.name;
+  if (otherId === MASTER_ADMIN_PARTICIPANT_ID) return MASTER_ADMIN_NAME;
   if (otherId === ADMIN_PARTICIPANT_ID) return 'हब एडमिन';
   return chat.name || 'राइडर';
 }
@@ -213,10 +231,26 @@ export function getDirectPeerProfile(chat: KabiChat, myId: string): KabiParticip
   if (chat.type !== 'direct') return null;
   const otherId = chat.participantIds.find((id) => id !== myId);
   if (!otherId) return null;
-  return chat.participantProfiles?.[otherId] || {
+  const existing = chat.participantProfiles?.[otherId];
+  if (existing) {
+    return {
+      ...existing,
+      isVerified: Boolean(existing.isVerified || otherId === MASTER_ADMIN_PARTICIPANT_ID),
+    };
+  }
+  if (otherId === MASTER_ADMIN_PARTICIPANT_ID) {
+    return {
+      id: otherId,
+      name: MASTER_ADMIN_NAME,
+      role: 'admin',
+      isVerified: true,
+    };
+  }
+  return {
     id: otherId,
     name: otherId === ADMIN_PARTICIPANT_ID ? 'हब एडमिन' : 'राइडर',
     role: otherId === ADMIN_PARTICIPANT_ID ? 'admin' : 'rider',
+    isVerified: false,
   };
 }
 
@@ -373,7 +407,7 @@ export async function getOrCreateDirectChat(
     const snap = await getDoc(chatRef);
     if (snap.exists()) {
       const existing = snap.data() as KabiChat;
-      // Refresh participant names cleanly
+      // Refresh participant names & verified status cleanly
       const updatedProfiles: Record<string, KabiParticipant> = {
         ...(existing.participantProfiles || {}),
         [me.id]: {
@@ -381,12 +415,18 @@ export async function getOrCreateDirectChat(
           name: me.name.slice(0, 100),
           phone: me.phone || existing.participantProfiles?.[me.id]?.phone || '',
           role: me.role,
+          isVerified: Boolean(me.isVerified || me.id === MASTER_ADMIN_PARTICIPANT_ID),
         },
         [peer.id]: {
           id: peer.id,
           name: peer.name.slice(0, 100),
           phone: peer.phone || existing.participantProfiles?.[peer.id]?.phone || '',
           role: peer.role,
+          isVerified: Boolean(
+            peer.isVerified ||
+              peer.id === MASTER_ADMIN_PARTICIPANT_ID ||
+              existing.participantProfiles?.[peer.id]?.isVerified
+          ),
         },
       };
       await updateDoc(chatRef, {
@@ -406,8 +446,20 @@ export async function getOrCreateDirectChat(
       adminIds: [ADMIN_PARTICIPANT_ID],
       participantIds: [me.id, peer.id],
       participantProfiles: {
-        [me.id]: { id: me.id, name: me.name.slice(0, 100), phone: me.phone || '', role: me.role },
-        [peer.id]: { id: peer.id, name: peer.name.slice(0, 100), phone: peer.phone || '', role: peer.role },
+        [me.id]: {
+          id: me.id,
+          name: me.name.slice(0, 100),
+          phone: me.phone || '',
+          role: me.role,
+          isVerified: Boolean(me.isVerified || me.id === MASTER_ADMIN_PARTICIPANT_ID),
+        },
+        [peer.id]: {
+          id: peer.id,
+          name: peer.name.slice(0, 100),
+          phone: peer.phone || '',
+          role: peer.role,
+          isVerified: Boolean(peer.isVerified || peer.id === MASTER_ADMIN_PARTICIPANT_ID),
+        },
       },
       lastMessageText: '',
       lastMessageType: 'text',
@@ -454,6 +506,7 @@ export async function createGroupChat(params: {
     name: creator.name.slice(0, 100),
     phone: creator.phone || '',
     role: creator.role,
+    isVerified: Boolean(creator.isVerified || creator.id === MASTER_ADMIN_PARTICIPANT_ID),
   };
   for (const m of members) {
     if (!m?.id) continue;
@@ -462,6 +515,7 @@ export async function createGroupChat(params: {
       name: m.name.slice(0, 100),
       phone: m.phone || '',
       role: m.role,
+      isVerified: Boolean(m.isVerified || m.id === MASTER_ADMIN_PARTICIPANT_ID),
     };
   }
 
@@ -571,6 +625,7 @@ export async function sendChatMessage(params: {
   const chatPath = `hubs/${hubId}/kabi_chats/${chat.id}`;
   const msgPath = `${chatPath}/messages/${msgId}`;
 
+  const isVerifiedSender = Boolean(sender.isVerified || sender.id === MASTER_ADMIN_PARTICIPANT_ID);
   const msg: KabiMessage = {
     id: msgId,
     chatId: chat.id,
@@ -578,6 +633,7 @@ export async function sendChatMessage(params: {
     senderId: sender.id,
     senderName: sender.name.slice(0, 100),
     senderRole: sender.role,
+    senderVerified: isVerifiedSender,
     text: safeText,
     type,
     ...(imageDataUrl ? { imageDataUrl } : {}),
@@ -634,14 +690,15 @@ export async function sendChatMessage(params: {
     await batch.commit();
 
     // Instant high-priority FCM push (~1s wake on killed/locked Android phones with loud ringtone!)
+    const pushSenderLabel = isVerifiedSender ? `${sender.name} ✓` : sender.name;
     void sendInstantKabiPushAlert({
       hubId,
       recipientIds: chat.participantIds || [],
       senderId: sender.id,
       senderName:
         chat.type === 'group' && chat.name
-          ? `${sender.name} (${chat.name})`
-          : sender.name,
+          ? `${pushSenderLabel} (${chat.name})`
+          : pushSenderLabel,
       messageText: previewText,
       chatId: chat.id,
       category: isAutoSms ? autoSmsCategory || 'auto_sms' : 'chat',
@@ -681,6 +738,184 @@ export async function sendBulkBroadcastMessage(params: {
     sentCount++;
   }
   return sentCount;
+}
+
+export type CrossHubBroadcastTarget = 'all' | 'admins' | 'riders';
+
+export interface MasterHubDirectoryEntry {
+  hubId: string;
+  hubName: string;
+  email?: string;
+  totalRiders?: number;
+  status?: string;
+}
+
+/**
+ * Master Admin: Fetch all registered hubs from all_users so Pawan Kabi can broadcast across every hub.
+ */
+export async function fetchAllHubsForMasterBroadcast(): Promise<MasterHubDirectoryEntry[]> {
+  if (!db) return [];
+  const snap = await getDocs(collection(db, 'all_users'));
+  const list: MasterHubDirectoryEntry[] = [];
+  snap.forEach((docSnap) => {
+    const d = docSnap.data() as Record<string, any>;
+    const hubId = docSnap.id;
+    if (!hubId) return;
+    const rateCfg = (d.rateConfig || {}) as Record<string, any>;
+    const hubName = String(
+      rateCfg.hubName || d.hubName || d.name || d.displayName || d.email || 'हब'
+    ).trim();
+    list.push({
+      hubId,
+      hubName,
+      email: String(d.email || ''),
+      totalRiders: Number(d.totalRiders || 0),
+      status: String(d.status || ''),
+    });
+  });
+  list.sort((a, b) => a.hubName.localeCompare(b.hubName, 'hi'));
+  return list;
+}
+
+/**
+ * Discover all rider participant profiles inside a given hub from riders + push tokens + presence.
+ */
+async function discoverHubRiders(hubId: string): Promise<KabiParticipant[]> {
+  const byId: Record<string, KabiParticipant> = {};
+  const addRider = (id: string, name?: string, phone?: string) => {
+    if (!id || id === ADMIN_PARTICIPANT_ID || id === MASTER_ADMIN_PARTICIPANT_ID) return;
+    if (!id.startsWith('rider_')) return;
+    const existing = byId[id];
+    const cleanPhone = (phone || '').replace(/\D/g, '').slice(-10);
+    const cleanName = (name || '').trim();
+    byId[id] = {
+      id,
+      name: cleanName || existing?.name || 'राइडर',
+      phone: cleanPhone || existing?.phone || '',
+      role: 'rider',
+      isVerified: false,
+    };
+  };
+
+  try {
+    const ridersSnap = await getDocs(collection(db, `workspaces/${hubId}/riders`));
+    ridersSnap.forEach((docSnap) => {
+      const r = docSnap.data() as Record<string, any>;
+      if (!r || r.isDeleted) return;
+      const phone = String(r.phone || '');
+      const pid = getRiderChatParticipantId(phone, docSnap.id);
+      addRider(pid, String(r.name || ''), phone);
+    });
+  } catch {
+    // Non-blocking fallback to tokens/presence
+  }
+
+  try {
+    const tokenSnap = await getDocs(collection(db, `hubs/${hubId}/kabi_push_tokens`));
+    tokenSnap.forEach((docSnap) => {
+      const d = docSnap.data() as Record<string, any>;
+      if (d?.role === 'rider' || docSnap.id.startsWith('rider_')) {
+        addRider(docSnap.id, String(d?.name || ''));
+      }
+    });
+  } catch {
+    // ignore
+  }
+
+  try {
+    const presenceSnap = await getDocs(collection(db, `hubs/${hubId}/kabi_presence`));
+    presenceSnap.forEach((docSnap) => {
+      const d = docSnap.data() as Record<string, any>;
+      if (d?.role === 'rider' || docSnap.id.startsWith('rider_')) {
+        addRider(docSnap.id, String(d?.name || ''));
+      }
+    });
+  } catch {
+    // ignore
+  }
+
+  return Object.values(byId);
+}
+
+/**
+ * Master Admin Cross-Hub Broadcast:
+ * Sends verified messages from "Pawan Kabi" (blue tick) to selected hubs' Admin Apps and/or Rider Apps.
+ * Uses dedicated participant ID `master_pawan_kabi` so messages stay cleanly separated from local hub admin chats.
+ */
+export async function broadcastToAllHubs(params: {
+  targetScope: CrossHubBroadcastTarget;
+  hubs: MasterHubDirectoryEntry[];
+  text: string;
+  onProgress?: (done: number, total: number, detail: string) => void;
+}): Promise<{ hubsProcessed: number; adminsSent: number; ridersSent: number; errors: number }> {
+  const { targetScope, hubs, text, onProgress } = params;
+  const masterSender: KabiParticipant = {
+    id: MASTER_ADMIN_PARTICIPANT_ID,
+    name: MASTER_ADMIN_NAME,
+    role: 'admin',
+    isVerified: true,
+  };
+
+  let hubsProcessed = 0;
+  let adminsSent = 0;
+  let ridersSent = 0;
+  let errors = 0;
+
+  for (let i = 0; i < hubs.length; i++) {
+    const hub = hubs[i];
+    onProgress?.(i, hubs.length, `${hub.hubName} में भेजा जा रहा है...`);
+
+    try {
+      if (targetScope === 'all' || targetScope === 'admins') {
+        try {
+          const adminPeer: KabiParticipant = {
+            id: ADMIN_PARTICIPANT_ID,
+            name: hub.hubName || 'हब एडमिन',
+            role: 'admin',
+            isVerified: false,
+          };
+          const chat = await getOrCreateDirectChat(hub.hubId, masterSender, adminPeer);
+          await sendChatMessage({
+            hubId: hub.hubId,
+            chat,
+            sender: masterSender,
+            text,
+            type: 'text',
+            isAutoSms: false,
+          });
+          adminsSent++;
+        } catch {
+          errors++;
+        }
+      }
+
+      if (targetScope === 'all' || targetScope === 'riders') {
+        const riders = await discoverHubRiders(hub.hubId);
+        for (const rider of riders) {
+          try {
+            const chat = await getOrCreateDirectChat(hub.hubId, masterSender, rider);
+            await sendChatMessage({
+              hubId: hub.hubId,
+              chat,
+              sender: masterSender,
+              text,
+              type: 'text',
+              isAutoSms: false,
+            });
+            ridersSent++;
+          } catch {
+            errors++;
+          }
+        }
+      }
+      hubsProcessed++;
+    } catch {
+      errors++;
+    }
+    onProgress?.(i + 1, hubs.length, `${hub.hubName} पूर्ण`);
+  }
+
+  return { hubsProcessed, adminsSent, ridersSent, errors };
 }
 
 /**

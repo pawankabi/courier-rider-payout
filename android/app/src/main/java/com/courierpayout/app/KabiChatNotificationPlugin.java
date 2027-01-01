@@ -358,6 +358,7 @@ public class KabiChatNotificationPlugin extends Plugin {
             ? "KabiTech Solution SMS • 1 अपठित"
             : "KabiTech Solution SMS • " + badgeNum + " अपठित";
 
+        boolean isAdminApp = context != null && "com.courierpayout.pro".equals(context.getPackageName());
         boolean inCall = !silent && isInPhoneCall(context);
         boolean isRingerSilentOrVibrate = false;
         try {
@@ -370,6 +371,11 @@ public class KabiChatNotificationPlugin extends Plugin {
             }
         } catch (Exception ignored) {
         }
+
+        // Admin-App-Only rule: when phone is on SILENT or VIBRATE, Admin App MUST ONLY vibrate (zero sound).
+        // Rider App keeps loud 4.65s custom alert + vibration even on Silent/Vibrate (unless user muted in-app).
+        boolean adminSilentVibrateOnly = isAdminApp && isRingerSilentOrVibrate;
+        boolean riderLoudOverrideOnSilent = !isAdminApp && isRingerSilentOrVibrate;
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(context.getApplicationInfo().icon)
@@ -391,11 +397,12 @@ public class KabiChatNotificationPlugin extends Plugin {
             builder.setOnlyAlertOnce(true);
         } else {
             builder.setOnlyAlertOnce(false);
-            if (!inCall && !isRingerSilentOrVibrate) {
+            if (!inCall && !adminSilentVibrateOnly && !riderLoudOverrideOnSilent) {
                 // Single clean playback via v3 notification channel (Android 8+ uses channel URI)
                 builder.setSound(customSound);
             } else {
-                // Avoid channel conflict when in-call MediaPlayer handles audio or phone is on Silent
+                // Suppress channel sound: either Admin is on Silent/Vibrate (vibrate only!)
+                // or MediaPlayer directly plays our 4.65s alert for in-call / Rider Silent override.
                 builder.setSilent(true);
             }
             builder.setVibrate(LOUD_VIBRATION_PATTERN);
@@ -409,12 +416,19 @@ public class KabiChatNotificationPlugin extends Plugin {
         }
 
         if (!silent) {
-            // Always fire powerful ~4.4s vibration (works even in Silent mode & during phone calls!)
+            // Always fire powerful ~4.4s vibration (works in Silent mode & during phone calls!)
             triggerStrongVibration(context);
 
-            // If user is currently on a SIM or WhatsApp/VoIP call and phone is not on Silent,
-            // play our custom 4.65s alert directly so Android doesn't drop it during the call!
-            if (inCall && !isRingerSilentOrVibrate) {
+            if (adminSilentVibrateOnly) {
+                // Strictly vibrate only on Admin App in Silent/Vibrate mode (zero sound, even during calls).
+                return;
+            }
+
+            // Rider App overrides Silent/Vibrate with loud alarm-stream 4.65s alert;
+            // In-call mode plays directly on both apps (except Admin when on Silent/Vibrate above).
+            if (riderLoudOverrideOnSilent) {
+                playCustomAlertSound(context, true, inCall);
+            } else if (inCall) {
                 playCustomAlertSound(context, false, true);
             }
         }

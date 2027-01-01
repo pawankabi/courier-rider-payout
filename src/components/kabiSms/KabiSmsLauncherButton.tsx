@@ -2,6 +2,7 @@ import React from 'react';
 import { X, MessageSquare } from 'lucide-react';
 import kabiLogoImg from '../../assets/images/kabitech_sms_3d_logo_1795276676617.jpg';
 import { IncomingKabiBanner } from '../../hooks/useKabiChatNotifications';
+import { VerifiedBadge } from '../VerifiedBadge';
 
 interface LauncherProps {
   unreadCount: number;
@@ -147,7 +148,10 @@ export const KabiSmsIncomingBanner: React.FC<IncomingBannerProps> = ({
           <span className="text-slate-400">·</span>
           <span className="text-slate-500 font-medium shrink-0">अभी</span>
         </div>
-        <div className="text-sm font-extrabold text-slate-900 truncate">{banner.senderName}</div>
+        <div className="flex items-center gap-1 min-w-0">
+          <span className="text-sm font-extrabold text-slate-900 truncate">{banner.senderName}</span>
+          {banner.senderVerified && <VerifiedBadge size={14} showTooltip={false} />}
+        </div>
         <div className="text-xs text-slate-600 truncate">{banner.messageText}</div>
       </div>
       <button

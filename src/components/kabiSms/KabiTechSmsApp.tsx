@@ -37,12 +37,14 @@ import {
   Film,
   Bell,
   CheckCircle2,
+  Globe,
 } from 'lucide-react';
 import { App as CapacitorApp } from '@capacitor/app';
 import kabiLogoImg from '../../assets/images/kabitech_sms_3d_logo_1795276676617.jpg';
 import floralBgImg from '../../assets/images/kabitech_white_floral_wallpaper_1795276677699.jpg';
 import {
   ADMIN_PARTICIPANT_ID,
+  MASTER_ADMIN_PARTICIPANT_ID,
   CompressedMediaResult,
   KABI_MEDIA_RETENTION_DAYS,
   KABI_TEXT_RETENTION_DAYS,
@@ -82,6 +84,7 @@ import {
   togglePinChat,
   toggleStarMessage,
   updateGroupDetails,
+  isVerifiedKabiParticipant,
 } from '../../services/kabiChatService';
 import {
   isKabiAlertMuted,
@@ -107,12 +110,15 @@ import {
   StatusViewerModal,
   getInitials,
 } from './KabiSmsModals';
+import { VerifiedBadge } from '../VerifiedBadge';
+import { MasterBroadcastModal } from './MasterBroadcastModal';
 
 interface KabiTechSmsAppProps {
   hubId: string;
   hubName: string;
   me: KabiParticipant;
   isHubAdmin: boolean;
+  isMasterAdmin?: boolean;
   hubContacts: KabiParticipant[];
   hubChats: KabiChat[];
   initialChatId?: string | null;
@@ -211,6 +217,7 @@ export const KabiTechSmsApp: React.FC<KabiTechSmsAppProps> = ({
   hubName,
   me,
   isHubAdmin,
+  isMasterAdmin = false,
   hubContacts,
   hubChats,
   initialChatId,
@@ -296,6 +303,7 @@ export const KabiTechSmsApp: React.FC<KabiTechSmsAppProps> = ({
   const [isNewChatOpen, setIsNewChatOpen] = useState(false);
   const [isCreateGroupOpen, setIsCreateGroupOpen] = useState(false);
   const [isBulkBroadcastOpen, setIsBulkBroadcastOpen] = useState(false);
+  const [isMasterBroadcastOpen, setIsMasterBroadcastOpen] = useState(false);
   const [isGroupInfoOpen, setIsGroupInfoOpen] = useState(false);
   const [forwardMsg, setForwardMsg] = useState<KabiMessage | null>(null);
   const [infoMsg, setInfoMsg] = useState<KabiMessage | null>(null);
@@ -349,6 +357,7 @@ export const KabiTechSmsApp: React.FC<KabiTechSmsAppProps> = ({
         isNewChatOpen ||
         isCreateGroupOpen ||
         isBulkBroadcastOpen ||
+        isMasterBroadcastOpen ||
         isGroupInfoOpen ||
         forwardMsg ||
         infoMsg ||
@@ -364,6 +373,7 @@ export const KabiTechSmsApp: React.FC<KabiTechSmsAppProps> = ({
       setIsNewChatOpen(false);
       setIsCreateGroupOpen(false);
       setIsBulkBroadcastOpen(false);
+      setIsMasterBroadcastOpen(false);
       setIsGroupInfoOpen(false);
       setForwardMsg(null);
       setInfoMsg(null);
@@ -844,8 +854,10 @@ export const KabiTechSmsApp: React.FC<KabiTechSmsAppProps> = ({
                 <div className="text-[15px] font-extrabold leading-tight truncate">
                   KabiTech Solution SMS
                 </div>
-                <div className="text-[11px] text-emerald-100 truncate">
-                  {me.name} · {hubName}
+                <div className="text-[11px] text-emerald-100 truncate flex items-center gap-1">
+                  <span className="truncate">{me.name}</span>
+                  {isVerifiedKabiParticipant(me) && <VerifiedBadge size={12} showTooltip={false} />}
+                  <span className="truncate">· {hubName}</span>
                 </div>
               </div>
             </div>
@@ -877,6 +889,16 @@ export const KabiTechSmsApp: React.FC<KabiTechSmsAppProps> = ({
                   title="SMS डिलीवरी स्टेटस (SIM ✓ | KabiTech ✓)"
                 >
                   <CheckCircle2 className="w-4 h-4" />
+                </button>
+              )}
+              {isMasterAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setIsMasterBroadcastOpen(true)}
+                  className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                  title="सभी हब को SMS भेजें (Admin + Rider)"
+                >
+                  <Globe className="w-4 h-4 text-sky-200" />
                 </button>
               )}
               {isHubAdmin && (
@@ -1036,8 +1058,11 @@ export const KabiTechSmsApp: React.FC<KabiTechSmsAppProps> = ({
 
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-[15px] font-bold text-slate-900 truncate">
-                                {title}
+                              <span className="text-[15px] font-bold text-slate-900 truncate flex items-center gap-1 min-w-0">
+                                <span className="truncate">{title}</span>
+                                {isVerifiedKabiParticipant(getDirectPeerProfile(chat, me.id)) && (
+                                  <VerifiedBadge size={14} showTooltip={false} />
+                                )}
                               </span>
                               <span
                                 className={`text-[11px] shrink-0 tabular-nums ${
@@ -1427,8 +1452,11 @@ export const KabiTechSmsApp: React.FC<KabiTechSmsAppProps> = ({
                       )}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="text-[15px] font-bold truncate leading-tight">
-                        {activeChatTitle}
+                      <div className="text-[15px] font-bold truncate leading-tight flex items-center gap-1.5">
+                        <span className="truncate">{activeChatTitle}</span>
+                        {!isReadOnlyMonitorView && isVerifiedKabiParticipant(activePeer) && (
+                          <VerifiedBadge size={15} showTooltip={false} />
+                        )}
                       </div>
                       <div className="text-[11px] text-emerald-100 truncate">
                         {activeTypingText
@@ -1686,14 +1714,19 @@ export const KabiTechSmsApp: React.FC<KabiTechSmsAppProps> = ({
                               );
                             })()}
 
-                            {/* Sender name in Group chats or Monitor mode */}
+                            {/* Sender name in Group chats, Monitor mode, or verified Master Admin DM */}
                             {(!isMine || isReadOnlyMonitorView) &&
-                              (activeChat.type === 'group' || isReadOnlyMonitorView) && (
+                              (activeChat.type === 'group' ||
+                                isReadOnlyMonitorView ||
+                                Boolean(msg.senderVerified || msg.senderId === MASTER_ADMIN_PARTICIPANT_ID)) && (
                                 <div
-                                  className="text-[11px] font-extrabold mb-0.5"
+                                  className="text-[11px] font-extrabold mb-0.5 flex items-center gap-1"
                                   style={{ color: pickAvatarColor(msg.senderId) }}
                                 >
-                                  {msg.senderName}
+                                  <span>{msg.senderName}</span>
+                                  {(msg.senderVerified || msg.senderId === MASTER_ADMIN_PARTICIPANT_ID) && (
+                                    <VerifiedBadge size={13} showTooltip={false} />
+                                  )}
                                 </div>
                               )}
 
@@ -2472,6 +2505,14 @@ export const KabiTechSmsApp: React.FC<KabiTechSmsAppProps> = ({
           </div>
         </div>
       )}
+      <MasterBroadcastModal
+        open={isMasterBroadcastOpen}
+        onClose={() => setIsMasterBroadcastOpen(false)}
+        onSentSummary={(summary) => {
+          playKabiSmsSendTone();
+          showTempToast(summary);
+        }}
+      />
     </div>
   );
 };

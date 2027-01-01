@@ -29,7 +29,8 @@ import {
   Gift,
   IndianRupee,
   Wrench,
-  LockOpen
+  LockOpen,
+  MapPin
 } from 'lucide-react';
 import { AdminToolsDrawer } from './components/AdminToolsDrawer';
 import { PdfUnlockModal } from './components/PdfUnlockModal';
@@ -179,9 +180,11 @@ import { KabiSmsLauncherButton, KabiSmsIncomingBanner } from './components/kabiS
 import { useKabiChatNotifications } from './hooks/useKabiChatNotifications';
 import {
   ADMIN_PARTICIPANT_ID,
+  MASTER_ADMIN_NAME,
   KabiParticipant,
   getRiderChatParticipantId,
 } from './services/kabiChatService';
+import { RiderLiveMapModal } from './components/RiderLiveMapModal';
 import { ShareAppModal } from './components/ShareAppModal';
 import { isRiderBuild } from './utils/shareLink';
 import { liveUpdateService, syncLatestManifestToFirestore } from './services/liveUpdateService';
@@ -545,6 +548,8 @@ function MainCourierApp() {
   const [isCodStandaloneOpen, setIsCodStandaloneOpen] = useState(false);
   const [isCodCompanionOpen, setIsCodCompanionOpen] = useState(false);
   const [isKabiSmsOpen, setIsKabiSmsOpen] = useState(false);
+  const [isLiveMapOpen, setIsLiveMapOpen] = useState(false);
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
   const [kabiSmsInitialChatId, setKabiSmsInitialChatId] = useState<string | null>(null);
   const [kabiSmsActiveChatId, setKabiSmsActiveChatId] = useState<string | null>(null);
   const [isShareAppModalOpen, setIsShareAppModalOpen] = useState(false);
@@ -3591,6 +3596,10 @@ function MainCourierApp() {
 
   // KabiTech Solution SMS — Admin Identity, Hub Riders Directory & Always-On Notification Hook
   const kabiHubId = (targetUid || '').trim();
+  const kabiAdminDisplayName = isSuperAdminUser
+    ? MASTER_ADMIN_NAME
+    : (currentUser?.displayName || activeHubName || 'हब एडमिन').trim();
+
   useEffect(() => {
     try {
       if (kabiHubId && kabiHubId !== 'guest' && kabiHubId !== 'super_admin_hub') {
@@ -3600,18 +3609,31 @@ function MainCourierApp() {
         localStorage.removeItem('cp_active_admin_hub_id');
         sessionStorage.removeItem('cp_active_admin_hub_id');
       }
+      // Persist sender identity so Auto SMS (kabiSmsBridge) uses Pawan Kabi + blue tick ONLY for Master Admin
+      localStorage.setItem('cp_admin_sender_name', kabiAdminDisplayName);
+      sessionStorage.setItem('cp_admin_sender_name', kabiAdminDisplayName);
+      localStorage.setItem('cp_admin_sender_verified', isSuperAdminUser ? '1' : '0');
+      sessionStorage.setItem('cp_admin_sender_verified', isSuperAdminUser ? '1' : '0');
     } catch {}
-  }, [kabiHubId]);
+  }, [kabiHubId, kabiAdminDisplayName, isSuperAdminUser]);
+
+  // Listen for Google Maps quota exceeded event
+  useEffect(() => {
+    const onQuota = () => setMapsQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuota);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuota);
+  }, []);
 
   const kabiAdminMe = useMemo<KabiParticipant | null>(() => {
     if (!kabiHubId || kabiHubId === 'guest') return null;
     return {
       id: ADMIN_PARTICIPANT_ID,
-      name: (activeHubName || currentUser?.displayName || 'हब एडमिन').trim(),
+      name: kabiAdminDisplayName,
       phone: '',
       role: 'admin',
+      isVerified: isSuperAdminUser,
     };
-  }, [kabiHubId, activeHubName, currentUser?.displayName]);
+  }, [kabiHubId, kabiAdminDisplayName, isSuperAdminUser]);
 
   const kabiHubContacts = useMemo<KabiParticipant[]>(() => {
     const seen = new Set<string>();
@@ -3926,6 +3948,7 @@ function MainCourierApp() {
           hubName={activeHubName}
           me={kabiAdminMe}
           isHubAdmin={true}
+          isMasterAdmin={isSuperAdminUser}
           hubContacts={kabiHubContacts}
           hubChats={kabiHubChats}
           initialChatId={kabiSmsInitialChatId}
@@ -3936,6 +3959,48 @@ function MainCourierApp() {
             setKabiSmsActiveChatId(null);
           }}
         />
+      )}
+      {/* Live Rider Location & Battery % Map (Google Maps Platform) */}
+      {isLiveMapOpen && kabiHubId && kabiHubId !== 'guest' && (
+        <RiderLiveMapModal
+          open={isLiveMapOpen}
+          hubId={kabiHubId}
+          hubName={activeHubName}
+          onClose={() => setIsLiveMapOpen(false)}
+          onMessageRider={(_phone, participantId) => {
+            setIsLiveMapOpen(false);
+            if (participantId) {
+              const directId = [ADMIN_PARTICIPANT_ID, participantId].sort().join('__');
+              setKabiSmsInitialChatId(`dm__${directId}`);
+            }
+            setIsKabiSmsOpen(true);
+          }}
+        />
+      )}
+      {/* Google Maps Quota Notice (only when quota exceeded) */}
+      {mapsQuotaExceeded && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2 text-xs text-center sticky top-0 z-50 shadow-sm flex items-center justify-center gap-2">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+          <button
+            type="button"
+            onClick={() => setMapsQuotaExceeded(false)}
+            className="p-0.5 rounded hover:bg-amber-200/70 cursor-pointer"
+            aria-label="बंद करें"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
       )}
       {/* Floating Real-Time KabiTech Solution SMS Incoming Notification Banner */}
       <KabiSmsIncomingBanner
@@ -4138,6 +4203,20 @@ function MainCourierApp() {
                     setIsKabiSmsOpen(true);
                   }}
                 />
+              )}
+
+              {/* Live Rider Location & Battery % Map Launcher */}
+              {kabiHubId && kabiHubId !== 'guest' && (
+                <button
+                  id="header-live-rider-map-btn"
+                  type="button"
+                  onClick={() => setIsLiveMapOpen(true)}
+                  className="px-2 py-0.5 rounded-lg bg-sky-600/25 hover:bg-sky-500/35 text-sky-200 border border-sky-400/50 hover:border-sky-300 flex items-center gap-1 font-bold transition active:scale-95 cursor-pointer text-[11px] shadow-sm whitespace-nowrap"
+                  title="सभी राइडर्स की लाइव लोकेशन और बैटरी % देखें"
+                >
+                  <MapPin className="w-3 h-3 text-sky-300 shrink-0" />
+                  <span>लाइव मैप</span>
+                </button>
               )}
 
               {/* Master Admin Exclusive: Instant 100% Lossless PDF Password Remover */}

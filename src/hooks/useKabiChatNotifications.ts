@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   KabiChat,
   KabiParticipant,
+  MASTER_ADMIN_PARTICIPANT_ID,
   getChatDisplayTitle,
   subscribeToHubChats,
   updateMyPresence,
@@ -20,6 +21,7 @@ import { registerKabiFcmPushToken } from '../services/fcmPushService';
 export interface IncomingKabiBanner {
   chatId: string;
   senderName: string;
+  senderVerified?: boolean;
   chatTitle: string;
   messageText: string;
   timestamp: number;
@@ -191,8 +193,16 @@ export function useKabiChatNotifications({
             : newestAlertChat.lastMessageSenderName || chatTitle;
         const bodyText = newestAlertChat.lastMessageText || 'नया मैसेज आया है';
 
+        const senderProf = newestAlertChat.lastMessageSenderId
+          ? newestAlertChat.participantProfiles?.[newestAlertChat.lastMessageSenderId]
+          : undefined;
+        const senderVerified = Boolean(
+          senderProf?.isVerified ||
+            newestAlertChat.lastMessageSenderId === MASTER_ADMIN_PARTICIPANT_ID
+        );
+
         triggerIncomingKabiNotification({
-          senderName: senderLabel,
+          senderName: senderVerified ? `${senderLabel} ✓` : senderLabel,
           messageText: bodyText,
           chatId: newestAlertChat.id,
           totalUnread,
@@ -204,6 +214,7 @@ export function useKabiChatNotifications({
           setIncomingBanner({
             chatId: newestAlertChat.id,
             senderName: senderLabel,
+            senderVerified,
             chatTitle,
             messageText: bodyText,
             timestamp: newestAlertChat.lastMessageAt || Date.now(),

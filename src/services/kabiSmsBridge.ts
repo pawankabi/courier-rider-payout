@@ -357,10 +357,28 @@ export async function mirrorSmsToKabiTechChat(payload: MirrorSmsPayload): Promis
 
   try {
     // Always send as ADMIN_PARTICIPANT_ID so rider gets unread badge + loud alert ringtone!
+    let adminSenderName = 'हब एडमिन';
+    let adminSenderVerified = false;
+    try {
+      const savedName = (
+        localStorage.getItem('cp_admin_sender_name') ||
+        sessionStorage.getItem('cp_admin_sender_name') ||
+        ''
+      ).trim();
+      const savedVerified = (
+        localStorage.getItem('cp_admin_sender_verified') ||
+        sessionStorage.getItem('cp_admin_sender_verified') ||
+        ''
+      ).trim();
+      if (savedName) adminSenderName = savedName;
+      adminSenderVerified = savedVerified === '1';
+    } catch {}
+
     const sender = {
       id: ADMIN_PARTICIPANT_ID,
-      name: 'हब एडमिन (Auto SMS)',
+      name: adminSenderName,
       role: 'admin' as const,
+      isVerified: adminSenderVerified,
     };
     const recipient = {
       id: getRiderChatParticipantId(cleanPhone),

@@ -35,7 +35,10 @@ import {
   Receipt,
   Banknote,
   Smartphone,
-  Download
+  Download,
+  MapPin,
+  BatteryCharging,
+  BatteryFull
 } from 'lucide-react';
 import { HisabKitabLabel } from './HisabKitabLabel';
 import { 
@@ -107,6 +110,7 @@ import {
   KabiParticipant,
   getRiderChatParticipantId,
 } from '../services/kabiChatService';
+import { useRiderLocationSharing } from '../hooks/useRiderLocationSharing';
 
 interface CodCompanionAppProps {
   onBackToMainApp?: () => void;
@@ -1996,6 +2000,16 @@ export function CodCompanionApp({ onBackToMainApp, initialPhone }: CodCompanionA
     activeChatId: kabiSmsActiveChatId,
   });
 
+  // Opt-in Live Rider Location + Battery % sharing (explicit revocable consent)
+  const riderLocationShare = useRiderLocationSharing({
+    enabledForUser: Boolean(isRider && authUser && currentHubId && kabiRiderMe),
+    hubId: currentHubId || '',
+    participantId: kabiRiderMe?.id || '',
+    riderId: currentRiderId || '',
+    riderName: kabiRiderMe?.name || authUser?.name || 'राइडर',
+    phone: authUser?.phone || '',
+  });
+
   // =========================================================================
   // VIEW 0.5: UNRESOLVED / INVALID HUB ERROR (Strict Hub Isolation)
   // =========================================================================
@@ -2841,6 +2855,75 @@ export function CodCompanionApp({ onBackToMainApp, initialPhone }: CodCompanionA
                 }}
               />
             )}
+          </div>
+        )}
+
+        {/* Opt-in Live Rider Location & Battery % Sharing Bar (explicit revocable consent) */}
+        {isRider && authUser && currentHubId && kabiRiderMe && (
+          <div
+            className={`rounded-2xl border px-3 py-2 flex items-center justify-between gap-2 text-xs shadow-xs transition ${
+              riderLocationShare.isSharing
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                : 'bg-white border-slate-200 text-slate-700'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <div
+                className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                  riderLocationShare.isSharing
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-slate-100 text-slate-500'
+                }`}
+              >
+                <MapPin className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="font-extrabold flex items-center gap-1.5 truncate">
+                  <span>
+                    {riderLocationShare.isSharing
+                      ? 'लाइव लोकेशन चालू है'
+                      : 'लाइव लोकेशन शेयर बंद है'}
+                  </span>
+                  {riderLocationShare.isSharing && (
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                  )}
+                </div>
+                <div className="text-[11px] text-slate-600 truncate flex items-center gap-1.5">
+                  {riderLocationShare.lastError ? (
+                    <span className="text-rose-600 font-semibold truncate">
+                      {riderLocationShare.lastError}
+                    </span>
+                  ) : riderLocationShare.isSharing ? (
+                    <>
+                      <span>इंटरनेट चालू रहने पर हब एडमिन को दिखेगी</span>
+                      {typeof riderLocationShare.batteryLevel === 'number' && (
+                        <span className="inline-flex items-center gap-0.5 font-bold text-emerald-800 shrink-0 tabular-nums">
+                          {riderLocationShare.isCharging ? (
+                            <BatteryCharging className="w-3 h-3" />
+                          ) : (
+                            <BatteryFull className="w-3 h-3" />
+                          )}
+                          {riderLocationShare.batteryLevel}%
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span>अपनी सहमति से हब एडमिन को लोकेशन व बैटरी % दिखाएं</span>
+                  )}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={riderLocationShare.toggleSharing}
+              className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold shrink-0 transition active:scale-95 cursor-pointer ${
+                riderLocationShare.isSharing
+                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                  : 'bg-slate-900 hover:bg-slate-800 text-white'
+              }`}
+            >
+              {riderLocationShare.isSharing ? 'ON ✓' : 'चालू करें'}
+            </button>
           </div>
         )}
 
