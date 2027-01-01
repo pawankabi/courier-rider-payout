@@ -3227,6 +3227,8 @@ function MainCourierApp() {
         type: 'general',
         statementUrl,
         actionId: `inc_${incId}`,
+        hubId: targetUid && targetUid !== 'guest' ? targetUid : undefined,
+        smsCategory: 'incentive',
       }).catch((e) => console.warn('Incentive background SMS notice:', e));
     }
 
@@ -3589,6 +3591,18 @@ function MainCourierApp() {
 
   // KabiTech Solution SMS — Admin Identity, Hub Riders Directory & Always-On Notification Hook
   const kabiHubId = (targetUid || '').trim();
+  useEffect(() => {
+    try {
+      if (kabiHubId && kabiHubId !== 'guest' && kabiHubId !== 'super_admin_hub') {
+        localStorage.setItem('cp_active_admin_hub_id', kabiHubId);
+        sessionStorage.setItem('cp_active_admin_hub_id', kabiHubId);
+      } else {
+        localStorage.removeItem('cp_active_admin_hub_id');
+        sessionStorage.removeItem('cp_active_admin_hub_id');
+      }
+    } catch {}
+  }, [kabiHubId]);
+
   const kabiAdminMe = useMemo<KabiParticipant | null>(() => {
     if (!kabiHubId || kabiHubId === 'guest') return null;
     return {

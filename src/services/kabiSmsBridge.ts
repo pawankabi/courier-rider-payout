@@ -15,6 +15,7 @@ import {
   getRiderChatParticipantId,
   sendChatMessage,
 } from './kabiChatService';
+import { auth } from '../firebase';
 
 export type KabiAutoSmsCategory =
   | 'advance'
@@ -83,18 +84,25 @@ function clean10Digits(phone: string): string {
  * Safely resolve the currently active Hub ID across Admin App and Rider/Staff Companion App.
  */
 export function resolveActiveSmsHubId(explicitHubId?: string): string {
-  if (explicitHubId && explicitHubId.trim()) return explicitHubId.trim();
+  if (explicitHubId && explicitHubId.trim() && explicitHubId.trim() !== 'guest') {
+    return explicitHubId.trim();
+  }
   if (typeof window === 'undefined') return '';
   try {
-    return (
+    const resolved = (
+      localStorage.getItem('cp_active_admin_hub_id') ||
+      sessionStorage.getItem('cp_active_admin_hub_id') ||
       localStorage.getItem('active_hub_id') ||
       sessionStorage.getItem('active_hub_id') ||
       localStorage.getItem('active_companion_hub_id') ||
       sessionStorage.getItem('active_companion_hub_id') ||
       localStorage.getItem('cp_authenticated_hub_id') ||
       sessionStorage.getItem('cp_authenticated_hub_id') ||
+      auth?.currentUser?.uid ||
+      localStorage.getItem('cp_last_auth_uid') ||
       ''
     ).trim();
+    return resolved === 'guest' ? '' : resolved;
   } catch {
     return '';
   }
