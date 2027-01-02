@@ -38,6 +38,7 @@ import {
   Bell,
   CheckCircle2,
   Globe,
+  AlertTriangle,
 } from 'lucide-react';
 import { App as CapacitorApp } from '@capacitor/app';
 import kabiLogoImg from '../../assets/images/kabitech_sms_3d_logo_1795276676617.jpg';
@@ -87,6 +88,8 @@ import {
   isVerifiedKabiParticipant,
 } from '../../services/kabiChatService';
 import {
+  AudioHealthStatus,
+  getKabiAudioHealth,
   isKabiAlertMuted,
   playKabiSmsSendTone,
   setKabiAlertMuted,
@@ -247,11 +250,35 @@ export const KabiTechSmsApp: React.FC<KabiTechSmsAppProps> = ({
   const [alertMuted, setAlertMutedState] = useState<boolean>(() => isKabiAlertMuted());
   const [showSmsLogModal, setShowSmsLogModal] = useState(false);
   const [smsDeliveryLogs, setSmsDeliveryLogs] = useState<SmsDeliveryStatusRecord[]>([]);
+  const [riderAudioHealth, setRiderAudioHealth] = useState<AudioHealthStatus | null>(null);
+  const isRiderCompanionBuild =
+    !isHubAdmin && import.meta.env.VITE_APP_TARGET === 'cod_companion';
 
   useEffect(() => {
     if (!isHubAdmin) return;
     return subscribeSmsDeliveryLog(setSmsDeliveryLogs);
   }, [isHubAdmin]);
+
+  useEffect(() => {
+    if (!isRiderCompanionBuild) return;
+    let active = true;
+    const refreshHealth = () => {
+      void getKabiAudioHealth().then((health) => {
+        if (active && health && !health.isAdminApp) {
+          setRiderAudioHealth(health);
+        }
+      });
+    };
+    refreshHealth();
+    const onVis = () => {
+      if (!document.hidden) refreshHealth();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [isRiderCompanionBuild, alertMuted]);
 
   const handleToggleAlertMute = () => {
     const next = !alertMuted;
@@ -266,6 +293,11 @@ export const KabiTechSmsApp: React.FC<KabiTechSmsAppProps> = ({
 
   const handleTestLoudRingtone = () => {
     void testKabiLoudRingtone();
+    if (isRiderCompanionBuild) {
+      void getKabiAudioHealth().then((health) => {
+        if (health && !health.isAdminApp) setRiderAudioHealth(health);
+      });
+    }
     showTempToast('🔔 4.6 सेकंड तेज़ रिंगटोन + वाइब्रेशन टेस्ट चल रहा है...');
   };
 
@@ -929,6 +961,34 @@ export const KabiTechSmsApp: React.FC<KabiTechSmsAppProps> = ({
               </button>
             </div>
           </div>
+
+          {/* Rider-App-Only Audio Volume / DND Warning */}
+          {isRiderCompanionBuild &&
+            riderAudioHealth &&
+            !alertMuted &&
+            (riderAudioHealth.dndTotalSilence ||
+              riderAudioHealth.allVolumesZero ||
+              (riderAudioHealth.alarmVolume === 0 && riderAudioHealth.musicVolume === 0)) && (
+              <div className="px-3 py-2 bg-amber-50 border-b border-amber-200 flex items-center justify-between gap-2 shrink-0">
+                <div className="flex items-start gap-2 min-w-0">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <p className="text-[11px] leading-snug text-amber-900 font-medium">
+                    {riderAudioHealth.dndTotalSilence
+                      ? 'फोन पर DND (Total Silence) चालू है — SMS रिंगटोन सुनाई नहीं देगी।'
+                      : riderAudioHealth.allVolumesZero
+                      ? 'फोन के सभी वॉल्यूम 0 हैं — कृपया Alarm या Media वॉल्यूम बढ़ाएं।'
+                      : 'Alarm और Media वॉल्यूम 0 हैं — बेहतर आवाज़ के लिए Alarm वॉल्यूम बढ़ाएं।'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleTestLoudRingtone}
+                  className="shrink-0 px-2.5 py-1 rounded-md bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold cursor-pointer"
+                >
+                  रिंगटोन जांचें
+                </button>
+              </div>
+            )}
 
           {/* Search & Filters (for Chats & Monitor tabs) */}
           {(activeTab === 'chats' || activeTab === 'monitor') && (

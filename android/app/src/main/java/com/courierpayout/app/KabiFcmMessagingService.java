@@ -92,10 +92,25 @@ public class KabiFcmMessagingService extends FirebaseMessagingService {
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
             if (pm != null) {
                 wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "courierpayout:fcm_alert");
-                wakeLock.acquire(5500L);
+                wakeLock.setReferenceCounted(false);
+                // Safety cap 7s; released immediately once MediaPlayer finishes or errors.
+                wakeLock.acquire(7000L);
             }
         } catch (Exception ignored) {
         }
+
+        final PowerManager.WakeLock activeWakeLock = wakeLock;
+        final Runnable releaseWakeLock = new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (activeWakeLock != null && activeWakeLock.isHeld()) {
+                        activeWakeLock.release();
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        };
 
         try {
             KabiChatNotificationPlugin.postSystemMessageNotification(
@@ -104,15 +119,11 @@ public class KabiFcmMessagingService extends FirebaseMessagingService {
                 messageText,
                 chatId,
                 totalUnread,
-                alertMuted
+                alertMuted,
+                releaseWakeLock
             );
-        } finally {
-            try {
-                if (wakeLock != null && wakeLock.isHeld()) {
-                    wakeLock.release();
-                }
-            } catch (Exception ignored) {
-            }
+        } catch (Exception ignored) {
+            releaseWakeLock.run();
         }
     }
 }

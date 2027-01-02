@@ -11,8 +11,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.AssetFileDescriptor;
 import android.graphics.Color;
 import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.media.RingtoneManager;
@@ -20,10 +22,12 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
+import java.util.concurrent.atomic.AtomicBoolean;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
@@ -60,7 +64,15 @@ public class KabiChatNotificationPlugin extends Plugin {
     private static final int[] LOUD_VIBRATION_AMPLITUDES = new int[] { 0, 255, 0, 255, 0, 255, 0, 255, 0, 255 };
     private static volatile KabiChatNotificationPlugin activeInstance = null;
     private static volatile MediaPlayer activeAlertPlayer = null;
+    private static volatile AudioManager activeAudioManager = null;
+    private static volatile AudioFocusRequest activeAudioFocusRequest = null;
+    private static volatile AudioManager.OnAudioFocusChangeListener activeFocusListener = null;
+    private static volatile Runnable activeFinishCallback = null;
     private static final Object PLAYER_LOCK = new Object();
+
+    private static boolean isAdminAppPackage(Context context) {
+        return context != null && "com.courierpayout.pro".equals(context.getPackageName());
+    }
 
     public static void notifyTokenRefreshed(String token) {
         KabiChatNotificationPlugin inst = activeInstance;
@@ -137,7 +149,33 @@ public class KabiChatNotificationPlugin extends Plugin {
         }
     }
 
+    private static void abandonActiveAudioFocusLocked() {
+        AudioManager am = activeAudioManager;
+        if (am != null) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activeAudioFocusRequest != null) {
+                    am.abandonAudioFocusRequest(activeAudioFocusRequest);
+                } else if (activeFocusListener != null) {
+                    am.abandonAudioFocus(activeFocusListener);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        activeAudioManager = null;
+        activeAudioFocusRequest = null;
+        activeFocusListener = null;
+    }
+
+    private static void invokeFinishCallback(Runnable callback) {
+        if (callback == null) return;
+        try {
+            callback.run();
+        } catch (Exception ignored) {
+        }
+    }
+
     private static void stopActiveAlertPlayer() {
+        Runnable cbToRun = null;
         synchronized (PLAYER_LOCK) {
             if (activeAlertPlayer != null) {
                 try {
@@ -152,90 +190,230 @@ public class KabiChatNotificationPlugin extends Plugin {
                 }
                 activeAlertPlayer = null;
             }
+            abandonActiveAudioFocusLocked();
+            cbToRun = activeFinishCallback;
+            activeFinishCallback = null;
         }
+        invokeFinishCallback(cbToRun);
+    }
+
+    private static void finishPlayerInstance(MediaPlayer player, Runnable guardedCallback) {
+        boolean owned = false;
+        synchronized (PLAYER_LOCK) {
+            if (activeAlertPlayer == player) {
+                activeAlertPlayer = null;
+                abandonActiveAudioFocusLocked();
+                activeFinishCallback = null;
+                owned = true;
+            }
+        }
+        try {
+            if (owned && player.isPlaying()) {
+                player.stop();
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            player.release();
+        } catch (Exception ignored) {
+        }
+        invokeFinishCallback(guardedCallback);
+    }
+
+    /**
+     * Picks the best audible AudioAttributes usage for Rider App so SMS alerts play loudly
+     * even if Alarm volume OR Notification volume is set to 0 on the phone.
+     * Falls back across Alarm -> Media -> Ring -> Notification when a stream is muted at 0.
+     */
+    private static AudioAttributes buildBestAudioAttributes(
+        Context context,
+        boolean forceLoudRiderMode,
+        boolean inCallMode
+    ) {
+        AudioAttributes.Builder ab = new AudioAttributes.Builder()
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION);
+
+        if (inCallMode && !forceLoudRiderMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            ab.setUsage(AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT);
+            return ab.build();
+        }
+
+        if (!forceLoudRiderMode) {
+            ab.setUsage(AudioAttributes.USAGE_NOTIFICATION);
+            return ab.build();
+        }
+
+        try {
+            AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+            if (am != null) {
+                int alarmVol = am.getStreamVolume(AudioManager.STREAM_ALARM);
+                int musicVol = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+                int ringVol = am.getStreamVolume(AudioManager.STREAM_RING);
+                int notifVol = am.getStreamVolume(AudioManager.STREAM_NOTIFICATION);
+
+                if (alarmVol > 0) {
+                    ab.setUsage(AudioAttributes.USAGE_ALARM);
+                    return ab.build();
+                }
+                if (musicVol > 0) {
+                    ab.setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC);
+                    return ab.build();
+                }
+                if (ringVol > 0) {
+                    ab.setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE);
+                    return ab.build();
+                }
+                if (notifVol > 0) {
+                    ab.setUsage(AudioAttributes.USAGE_NOTIFICATION);
+                    return ab.build();
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        // Default to USAGE_ALARM (best chance to break through Silent/Vibrate on Android)
+        ab.setUsage(AudioAttributes.USAGE_ALARM);
+        return ab.build();
     }
 
     /**
      * Plays our exact bundled 4.65s custom loud alert via MediaPlayer.
-     * Used for the Test Ringtone button AND when an SMS arrives during an active phone call
-     * (so Android doesn't suppress the notification sound while the user is talking).
+     * - Rider App calls this on EVERY incoming SMS (Normal, Silent, Vibrate, In-Call) with forceLoud=true.
+     * - Admin App calls this only for Test Ringtone and In-Call when NOT in Silent/Vibrate mode.
      */
     public static boolean playCustomAlertSound(Context context, boolean isTestMode, boolean inCallMode) {
-        if (context == null) return false;
-        stopActiveAlertPlayer();
-        try {
-            Uri uri = getCustomAlertSoundUri(context);
-            if (uri == null) return false;
+        return playCustomAlertSound(context, isTestMode, inCallMode, null);
+    }
 
-            final MediaPlayer mp = new MediaPlayer();
-            AudioAttributes.Builder ab = new AudioAttributes.Builder()
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION);
-            if (isTestMode) {
-                ab.setUsage(AudioAttributes.USAGE_ALARM);
-            } else if (inCallMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                ab.setUsage(AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT);
-            } else {
-                ab.setUsage(AudioAttributes.USAGE_NOTIFICATION);
+    public static boolean playCustomAlertSound(
+        Context context,
+        boolean forceLoudStream,
+        boolean inCallMode,
+        final Runnable onFinished
+    ) {
+        final AtomicBoolean finishedOnce = new AtomicBoolean(false);
+        final Runnable guardedCallback = onFinished == null ? null : new Runnable() {
+            @Override
+            public void run() {
+                if (finishedOnce.compareAndSet(false, true)) {
+                    onFinished.run();
+                }
             }
-            mp.setAudioAttributes(ab.build());
-            mp.setDataSource(context, uri);
+        };
+
+        if (context == null) {
+            invokeFinishCallback(guardedCallback);
+            return false;
+        }
+        stopActiveAlertPlayer();
+
+        final Context appCtx = context.getApplicationContext() != null
+            ? context.getApplicationContext()
+            : context;
+
+        try {
+            AudioAttributes audioAttrs = buildBestAudioAttributes(appCtx, forceLoudStream, inCallMode);
+            final MediaPlayer mp = new MediaPlayer();
+            mp.setAudioAttributes(audioAttrs);
+            mp.setWakeMode(appCtx, PowerManager.PARTIAL_WAKE_LOCK);
+
+            boolean sourceLoaded = false;
+            AssetFileDescriptor afd = null;
+            try {
+                afd = appCtx.getResources().openRawResourceFd(R.raw.kabitech_loud_alert);
+                if (afd != null) {
+                    mp.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+                    sourceLoaded = true;
+                }
+            } catch (Exception ignored) {
+                sourceLoaded = false;
+            } finally {
+                if (afd != null) {
+                    try {
+                        afd.close();
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+
+            if (!sourceLoaded) {
+                Uri uri = getCustomAlertSoundUri(appCtx);
+                if (uri == null) {
+                    mp.release();
+                    invokeFinishCallback(guardedCallback);
+                    return false;
+                }
+                mp.setDataSource(appCtx, uri);
+            }
+
             mp.setLooping(false);
-            float vol = inCallMode ? 0.85f : 1.0f;
+            float vol = (inCallMode && !forceLoudStream) ? 0.85f : 1.0f;
             mp.setVolume(vol, vol);
+
+            // Request transient audio focus so music/videos briefly duck while the SMS ringtone plays
+            AudioManager am = null;
+            AudioFocusRequest focusRequest = null;
+            AudioManager.OnAudioFocusChangeListener focusListener = new AudioManager.OnAudioFocusChangeListener() {
+                @Override
+                public void onAudioFocusChange(int focusChange) {
+                    // Do not stop alert on transient duck/loss; let full 4.65s alert finish.
+                }
+            };
+            try {
+                am = (AudioManager) appCtx.getSystemService(Context.AUDIO_SERVICE);
+                if (am != null) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                            .setAudioAttributes(audioAttrs)
+                            .setAcceptsDelayedFocusGain(false)
+                            .setWillPauseWhenDucked(false)
+                            .setOnAudioFocusChangeListener(focusListener)
+                            .build();
+                        am.requestAudioFocus(focusRequest);
+                    } else {
+                        int streamType = forceLoudStream ? AudioManager.STREAM_ALARM : AudioManager.STREAM_NOTIFICATION;
+                        am.requestAudioFocus(focusListener, streamType, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+
             mp.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
                 @Override
                 public void onCompletion(MediaPlayer player) {
-                    synchronized (PLAYER_LOCK) {
-                        if (activeAlertPlayer == player) {
-                            activeAlertPlayer = null;
-                        }
-                    }
-                    try {
-                        player.release();
-                    } catch (Exception ignored) {
-                    }
+                    finishPlayerInstance(player, guardedCallback);
                 }
             });
             mp.setOnErrorListener(new MediaPlayer.OnErrorListener() {
                 @Override
                 public boolean onError(MediaPlayer player, int what, int extra) {
-                    synchronized (PLAYER_LOCK) {
-                        if (activeAlertPlayer == player) {
-                            activeAlertPlayer = null;
-                        }
-                    }
-                    try {
-                        player.release();
-                    } catch (Exception ignored) {
-                    }
+                    finishPlayerInstance(player, guardedCallback);
                     return true;
                 }
             });
+
             mp.prepare();
             synchronized (PLAYER_LOCK) {
                 activeAlertPlayer = mp;
+                activeAudioManager = am;
+                activeAudioFocusRequest = focusRequest;
+                activeFocusListener = focusListener;
+                activeFinishCallback = guardedCallback;
             }
             mp.start();
-            // Safety cleanup after 6 seconds in case completion callback is delayed
+
+            // Safety cleanup after 6.2 seconds in case completion callback is delayed on OEM ROMs
             new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
                 @Override
                 public void run() {
-                    synchronized (PLAYER_LOCK) {
-                        if (activeAlertPlayer == mp) {
-                            try {
-                                if (mp.isPlaying()) mp.stop();
-                            } catch (Exception ignored) {}
-                            try {
-                                mp.release();
-                            } catch (Exception ignored) {}
-                            activeAlertPlayer = null;
-                        }
-                    }
+                    finishPlayerInstance(mp, guardedCallback);
                 }
-            }, 6000);
+            }, 6200);
             return true;
         } catch (Exception ignored) {
             stopActiveAlertPlayer();
+            invokeFinishCallback(guardedCallback);
             return false;
         }
     }
@@ -318,13 +496,30 @@ public class KabiChatNotificationPlugin extends Plugin {
         int totalUnread,
         boolean silent
     ) {
-        if (context == null) return;
+        postSystemMessageNotification(context, senderName, messageText, chatId, totalUnread, silent, null);
+    }
+
+    public static void postSystemMessageNotification(
+        Context context,
+        String senderName,
+        String messageText,
+        String chatId,
+        int totalUnread,
+        boolean silent,
+        Runnable onAudioComplete
+    ) {
+        if (context == null) {
+            invokeFinishCallback(onAudioComplete);
+            return;
+        }
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            invokeFinishCallback(onAudioComplete);
             return;
         }
 
         if (!silent && shouldSuppressDuplicateAlert(context, chatId, messageText)) {
+            invokeFinishCallback(onAudioComplete);
             return;
         }
 
@@ -358,7 +553,7 @@ public class KabiChatNotificationPlugin extends Plugin {
             ? "KabiTech Solution SMS • 1 अपठित"
             : "KabiTech Solution SMS • " + badgeNum + " अपठित";
 
-        boolean isAdminApp = context != null && "com.courierpayout.pro".equals(context.getPackageName());
+        boolean isAdminApp = isAdminAppPackage(context);
         boolean inCall = !silent && isInPhoneCall(context);
         boolean isRingerSilentOrVibrate = false;
         try {
@@ -373,9 +568,10 @@ public class KabiChatNotificationPlugin extends Plugin {
         }
 
         // Admin-App-Only rule: when phone is on SILENT or VIBRATE, Admin App MUST ONLY vibrate (zero sound).
-        // Rider App keeps loud 4.65s custom alert + vibration even on Silent/Vibrate (unless user muted in-app).
+        // Rider-App-Only rule: ALWAYS play loud 4.65s custom alert directly via MediaPlayer
+        // in EVERY mode (Normal, Silent, Vibrate, In-Call) so muted Notification Volume or OEM channels never silence it!
         boolean adminSilentVibrateOnly = isAdminApp && isRingerSilentOrVibrate;
-        boolean riderLoudOverrideOnSilent = !isAdminApp && isRingerSilentOrVibrate;
+        boolean riderAlwaysMediaPlayer = !isAdminApp;
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(context.getApplicationInfo().icon)
@@ -397,12 +593,14 @@ public class KabiChatNotificationPlugin extends Plugin {
             builder.setOnlyAlertOnce(true);
         } else {
             builder.setOnlyAlertOnce(false);
-            if (!inCall && !adminSilentVibrateOnly && !riderLoudOverrideOnSilent) {
-                // Single clean playback via v3 notification channel (Android 8+ uses channel URI)
+            if (isAdminApp && !inCall && !adminSilentVibrateOnly) {
+                // Admin App Normal Mode: single clean playback via v3 notification channel
                 builder.setSound(customSound);
             } else {
-                // Suppress channel sound: either Admin is on Silent/Vibrate (vibrate only!)
-                // or MediaPlayer directly plays our 4.65s alert for in-call / Rider Silent override.
+                // Suppress channel sound to prevent double-audio or silent override:
+                // - Admin on Silent/Vibrate -> vibrate only (zero sound)
+                // - Admin in-call -> MediaPlayer handles playback
+                // - Rider (ALL modes) -> MediaPlayer handles loud playback with smart stream fallback
                 builder.setSilent(true);
             }
             builder.setVibrate(LOUD_VIBRATION_PATTERN);
@@ -415,23 +613,32 @@ public class KabiChatNotificationPlugin extends Plugin {
             // Permission not granted
         }
 
-        if (!silent) {
-            // Always fire powerful ~4.4s vibration (works in Silent mode & during phone calls!)
-            triggerStrongVibration(context);
-
-            if (adminSilentVibrateOnly) {
-                // Strictly vibrate only on Admin App in Silent/Vibrate mode (zero sound, even during calls).
-                return;
-            }
-
-            // Rider App overrides Silent/Vibrate with loud alarm-stream 4.65s alert;
-            // In-call mode plays directly on both apps (except Admin when on Silent/Vibrate above).
-            if (riderLoudOverrideOnSilent) {
-                playCustomAlertSound(context, true, inCall);
-            } else if (inCall) {
-                playCustomAlertSound(context, false, true);
-            }
+        if (silent) {
+            invokeFinishCallback(onAudioComplete);
+            return;
         }
+
+        // Always fire powerful ~4.4s vibration (works in Silent mode & during phone calls!)
+        triggerStrongVibration(context);
+
+        if (adminSilentVibrateOnly) {
+            // Strictly vibrate only on Admin App in Silent/Vibrate mode (zero sound, even during calls).
+            invokeFinishCallback(onAudioComplete);
+            return;
+        }
+
+        if (riderAlwaysMediaPlayer) {
+            // Rider App plays 4.65s WAV directly in Normal, Silent, Vibrate, AND In-Call modes!
+            playCustomAlertSound(context, true, inCall, onAudioComplete);
+            return;
+        }
+
+        if (inCall) {
+            playCustomAlertSound(context, false, true, onAudioComplete);
+            return;
+        }
+
+        invokeFinishCallback(onAudioComplete);
     }
 
     @PluginMethod
@@ -625,9 +832,80 @@ public class KabiChatNotificationPlugin extends Plugin {
     @PluginMethod
     public void testLoudRingtone(PluginCall call) {
         triggerStrongVibration(getContext());
-        boolean played = playCustomAlertSound(getContext(), true, false);
+        boolean played = playCustomAlertSound(getContext(), true, false, null);
         JSObject ret = new JSObject();
         ret.put("played", played);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getAudioHealth(PluginCall call) {
+        Context ctx = getContext();
+        JSObject ret = new JSObject();
+        boolean isAdmin = isAdminAppPackage(ctx);
+        String ringerModeStr = "normal";
+        boolean dndActive = false;
+        boolean dndTotalSilence = false;
+        int alarmVol = 0, alarmMax = 7;
+        int ringVol = 0, ringMax = 7;
+        int musicVol = 0, musicMax = 15;
+        int notifVol = 0, notifMax = 7;
+
+        try {
+            AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            if (am != null) {
+                int mode = am.getRingerMode();
+                if (mode == AudioManager.RINGER_MODE_SILENT) ringerModeStr = "silent";
+                else if (mode == AudioManager.RINGER_MODE_VIBRATE) ringerModeStr = "vibrate";
+
+                alarmVol = am.getStreamVolume(AudioManager.STREAM_ALARM);
+                alarmMax = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_ALARM));
+                ringVol = am.getStreamVolume(AudioManager.STREAM_RING);
+                ringMax = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_RING));
+                musicVol = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+                musicMax = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+                notifVol = am.getStreamVolume(AudioManager.STREAM_NOTIFICATION);
+                notifMax = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_NOTIFICATION));
+            }
+        } catch (Exception ignored) {
+        }
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) {
+                    int filter = nm.getCurrentInterruptionFilter();
+                    if (filter == NotificationManager.INTERRUPTION_FILTER_NONE) {
+                        dndActive = true;
+                        dndTotalSilence = true;
+                    } else if (filter == NotificationManager.INTERRUPTION_FILTER_PRIORITY ||
+                        filter == NotificationManager.INTERRUPTION_FILTER_ALARMS) {
+                        dndActive = true;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        boolean allZero = alarmVol == 0 && musicVol == 0 && ringVol == 0 && notifVol == 0;
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        boolean alertMuted = prefs.getBoolean("alertMuted", false);
+
+        ret.put("isAdminApp", isAdmin);
+        ret.put("ringerMode", ringerModeStr);
+        ret.put("dndActive", dndActive);
+        ret.put("dndTotalSilence", dndTotalSilence);
+        ret.put("alarmVolume", alarmVol);
+        ret.put("alarmMaxVolume", alarmMax);
+        ret.put("ringVolume", ringVol);
+        ret.put("ringMaxVolume", ringMax);
+        ret.put("musicVolume", musicVol);
+        ret.put("musicMaxVolume", musicMax);
+        ret.put("notificationVolume", notifVol);
+        ret.put("notificationMaxVolume", notifMax);
+        ret.put("allVolumesZero", allZero);
+        ret.put("alertMuted", alertMuted);
+        ret.put("canPlayLoudly", !allZero && !dndTotalSilence && !alertMuted);
         call.resolve(ret);
     }
 

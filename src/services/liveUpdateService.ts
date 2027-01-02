@@ -29,7 +29,7 @@ import {
   handleProtectedFirestoreFailure,
 } from './appStorageAndFirebaseShield';
 
-export const CURRENT_LOCAL_BUILD_TIME = 1798707943195;
+export const CURRENT_LOCAL_BUILD_TIME = 1798889305525;
 export const CURRENT_LOCAL_VERSION = APP_VERSION;
 
 const GITHUB_RELEASES_BASE = 'https://github.com/pawankabi/courier-rider-payout/releases/latest/download';

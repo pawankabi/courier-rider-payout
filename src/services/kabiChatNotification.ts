@@ -3,6 +3,24 @@ import { isNativeAndroid } from './nativeSms';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { UNIFIED_FIRESTORE_DATABASE_ID } from '../firebase';
 
+export interface AudioHealthStatus {
+  isAdminApp: boolean;
+  ringerMode: 'normal' | 'vibrate' | 'silent';
+  dndActive: boolean;
+  dndTotalSilence: boolean;
+  alarmVolume: number;
+  alarmMaxVolume: number;
+  ringVolume: number;
+  ringMaxVolume: number;
+  musicVolume: number;
+  musicMaxVolume: number;
+  notificationVolume: number;
+  notificationMaxVolume: number;
+  allVolumesZero: boolean;
+  alertMuted: boolean;
+  canPlayLoudly: boolean;
+}
+
 interface KabiChatNotificationNative {
   checkNotificationPermission(): Promise<{ granted: boolean }>;
   requestNotificationPermission(): Promise<{ granted: boolean }>;
@@ -25,6 +43,7 @@ interface KabiChatNotificationNative {
   clearBackgroundSync(): Promise<{ cleared: boolean }>;
   setAlertMuted?(options: { muted: boolean }): Promise<{ muted: boolean }>;
   testLoudRingtone?(): Promise<{ played: boolean }>;
+  getAudioHealth?(): Promise<AudioHealthStatus>;
   getFcmToken?(): Promise<{ token: string; configured: boolean }>;
   addListener?(
     eventName: 'fcmTokenRefresh',
@@ -212,6 +231,21 @@ export async function testKabiLoudRingtone(): Promise<void> {
     }
   }
   playKabiSmsReceiveTone({ forceLoud: true, bypassMute: true });
+}
+
+/**
+ * Reads phone audio volume & DND state (Android only, read-only).
+ * Returns null on Web or older APKs that don't expose getAudioHealth().
+ */
+export async function getKabiAudioHealth(): Promise<AudioHealthStatus | null> {
+  if (!isNativeAndroid()) return null;
+  try {
+    const res = await KabiChatNotification.getAudioHealth?.();
+    if (!res || typeof res.canPlayLoudly !== 'boolean') return null;
+    return res;
+  } catch {
+    return null;
+  }
 }
 
 /**

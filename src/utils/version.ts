@@ -6,7 +6,7 @@ import { App } from '@capacitor/app';
 import { isNativeAndroid } from '../services/nativeSms';
 import { safeLocalStorageSet } from '../services/appStorageAndFirebaseShield';
 
-export const APP_VERSION = '1.0.84';
+export const APP_VERSION = '1.0.92';
 export const DEFAULT_GITHUB_REPO = 'pawankabi/courier-rider-payout';
 
 let nativeAppVersionCache: string | null = null;

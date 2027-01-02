@@ -1,8 +1,8 @@
 {
-  "version": "1.0.84",
-  "versionCode": 100084,
-  "buildTime": 1798707943195,
-  "buildDate": "2026-12-31",
-  "releaseNotes": "Auto-Sync Version 1.0.84 - Safe Ledger, Trash Auto-Purge & Fast OTA Update",
-  "updatedAt": "2026-12-31T09:05:43.195Z"
+  "version": "1.0.92",
+  "versionCode": 100092,
+  "buildTime": 1798889305525,
+  "buildDate": "2027-01-02",
+  "releaseNotes": "Auto-Sync Version 1.0.92 - Safe Ledger, Trash Auto-Purge & Fast OTA Update",
+  "updatedAt": "2027-01-02T11:28:25.525Z"
 }
